@@ -7,7 +7,8 @@ import { CORS_HEADERS, signJwt } from './auth-utils';
 const ddbClient = new DynamoDBClient({});
 const docClient = DynamoDBDocumentClient.from(ddbClient);
 const USERS_TABLE = process.env.USERS_TABLE || 'QuantumVault-Users';
-const JWT_SECRET = process.env.JWT_SECRET || 'quantum-vault-secret-key-change-me';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) throw new Error('JWT_SECRET environment variable is required');
 
 export const handler: APIGatewayProxyHandler = async (event) => {
   if (!event.body) {
@@ -29,7 +30,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
       };
     }
 
-    const normalizedEmail = email.toLowerCase();
+    const normalizedEmail = email.trim().toLowerCase();
 
     // Fetch user from database
     const result = await docClient.send(

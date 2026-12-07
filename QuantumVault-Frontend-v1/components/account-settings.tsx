@@ -3,13 +3,17 @@
 import { useState } from "react"
 import { type VaultUser, formatDate } from "@/lib/mock-data"
 
-export function AccountSettings({ user }: { user: VaultUser }) {
+import { changePassword } from "@/lib/api"
+
+export function AccountSettings({ user, token, onPasswordChanged }: { user: VaultUser; token: string; onPasswordChanged: () => void }) {
   const [current, setCurrent] = useState("")
   const [next, setNext] = useState("")
   const [confirm, setConfirm] = useState("")
   const [message, setMessage] = useState<string | null>(null)
 
-  function handleSubmit(e: React.FormEvent) {
+  const [saving, setSaving] = useState(false)
+
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!current || !next || !confirm) {
       setMessage("Please fill in all fields.")
@@ -19,10 +23,16 @@ export function AccountSettings({ user }: { user: VaultUser }) {
       setMessage("New passwords do not match.")
       return
     }
-    setMessage("Password updated successfully.")
-    setCurrent("")
-    setNext("")
-    setConfirm("")
+    setSaving(true)
+    setMessage(null)
+    try {
+      await changePassword(token, user.email, current, next)
+      onPasswordChanged()
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Password change failed.")
+    } finally {
+      setCurrent(""); setNext(""); setConfirm(""); setSaving(false)
+    }
   }
 
   return (
@@ -52,7 +62,7 @@ export function AccountSettings({ user }: { user: VaultUser }) {
           </div>
           <div className="rounded-lg border border-outline-variant/60 bg-surface-container p-3 flex flex-col gap-1">
             <span className="font-label text-label-sm text-on-surface-variant">Subscription Plan</span>
-            <span className="font-body text-body-md text-secondary font-medium">Enterprise Quantum Pro</span>
+            <span className="font-body text-body-md text-secondary font-medium">Personal vault</span>
           </div>
           <div className="rounded-lg border border-outline-variant/60 bg-surface-container p-3 flex flex-col gap-1">
             <span className="font-label text-label-sm text-on-surface-variant">Cryptography</span>
@@ -110,9 +120,10 @@ export function AccountSettings({ user }: { user: VaultUser }) {
           <div className="flex justify-end pt-2">
             <button
               type="submit"
+              disabled={saving}
               className="px-4 py-2 rounded bg-primary hover:bg-secondary text-on-primary font-label text-label-md font-medium transition-colors"
             >
-              Update Password
+              {saving ? "Updating…" : "Update Password"}
             </button>
           </div>
         </form>

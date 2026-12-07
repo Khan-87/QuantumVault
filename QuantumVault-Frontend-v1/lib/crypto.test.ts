@@ -14,6 +14,8 @@ import {
   zeroFill,
   VERSION,
   FLAG_GZIP,
+  FLAG_PADDED,
+  PADDING_BLOCK_SIZE,
   HEADER_LEN,
   TAG_LEN,
   KEM_CT_LEN,
@@ -28,6 +30,7 @@ import {
   deriveWrappingKey,
   createPrivateKeyBackup,
   restorePrivateKey,
+  verifyKeyPair,
 } from "@/lib/crypto"
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -192,7 +195,7 @@ describe("blob structure", () => {
     expect(WRAPPED_DEK_LEN).toBe(40)
   })
 
-  it("blob length = HEADER_LEN + data + TAG_LEN (uncompressed)", async () => {
+  it("blob hides payload size inside a fixed padding block", async () => {
     const { publicKey } = await generateKeyPair()
     const plaintext = randomBuffer(1000)
     const { blob, dek, compressed } = await encryptFile(
@@ -201,11 +204,8 @@ describe("blob structure", () => {
     zeroFill(dek)
 
     expect(blob[0]).toBe(VERSION)
-    if (!compressed) {
-      expect(blob.length).toBe(HEADER_LEN + 1000 + TAG_LEN)
-    } else {
-      expect(blob.length).toBeLessThan(HEADER_LEN + 1000 + TAG_LEN)
-    }
+    expect(blob[1] & FLAG_PADDED).toBe(FLAG_PADDED)
+    expect(blob.length).toBe(HEADER_LEN + PADDING_BLOCK_SIZE + TAG_LEN)
   })
 })
 
@@ -550,7 +550,7 @@ describe("Identity, Argon2id + HKDF & Private Key Backup", () => {
   })
 
   it("deriveWrappingKey splits Argon2id output into independent authKey and AES-GCM wrappingKey", async () => {
-    const fastParams = { t: 1, m: 1024, p: 1, dkLen: 32 }
+    const fastParams = { t: 1, m: 8192, p: 1, dkLen: 32 }
     const { authKey, wrappingKey } = await deriveWrappingKey("my-secure-password", "some-salt", fastParams)
     expect(authKey).toMatch(/^[0-9a-f]{64}$/)
     expect(wrappingKey.algorithm.name).toBe("AES-GCM")
@@ -558,7 +558,7 @@ describe("Identity, Argon2id + HKDF & Private Key Backup", () => {
   })
 
   it("createPrivateKeyBackup & restorePrivateKey roundtrip and fail on wrong password", async () => {
-    const fastParams = { t: 1, m: 1024, p: 1, dkLen: 32 }
+    const fastParams = { t: 1, m: 8192, p: 1, dkLen: 32 }
     const { publicKey, privateKey } = await generateIdentity()
     expect(publicKey.length).toBe(PUBKEY_LEN)
 
@@ -570,5 +570,47 @@ describe("Identity, Argon2id + HKDF & Private Key Backup", () => {
 
     const { wrappingKey: wrongKey } = await deriveWrappingKey("wrong-password", "user-salt", fastParams)
     await expect(restorePrivateKey(backup, nonce, wrongKey)).rejects.toThrow()
+  })
+
+  it("verifyKeyPair accepts a matching pair and rejects a mismatched one", async () => {
+    const alice = await generateIdentity()
+    const bob = await generateIdentity()
+
+    expect(await verifyKeyPair(alice.publicKey, alice.privateKey)).toBe(true)
+    expect(await verifyKeyPair(alice.publicKey, bob.privateKey)).toBe(false)
+    expect(await verifyKeyPair(new Uint8Array(10), alice.privateKey)).toBe(false)
+  })
+})
+
+describe('migration and padding privacy', () => {
+  it('new ciphertext sizes match within one padding block', async () => {
+    const identity = await generateIdentity()
+    const a = await encryptFile(new ArrayBuffer(1), 'a.jpg', identity.publicKey, randomUUID(), randomUUID())
+    const b = await encryptFile(new ArrayBuffer(12000), 'b.jpg', identity.publicKey, randomUUID(), randomUUID())
+    expect(a.blob.length).toBe(b.blob.length)
+    zeroFill(a.dek); zeroFill(b.dek)
+  })
+  it('noble can unlock a legacy mlkem identity and an unpadded v2 file', async () => {
+    const old = new MlKem768()
+    const [pk, sk] = await old.generateKeyPair()
+    expect(await verifyKeyPair(pk, sk)).toBe(true)
+    const fileId = randomUUID(), ownerId = randomUUID()
+    const dek = crypto.getRandomValues(new Uint8Array(32))
+    const [kemCT, ss] = await old.encap(pk)
+    const material = await crypto.subtle.importKey('raw', ss, 'HKDF', false, ['deriveKey'])
+    const kek = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: kemCT, info: new TextEncoder().encode('QV-v2-kek:' + fileId) }, material, { name: 'AES-KW', length: 256 }, false, ['wrapKey'])
+    const aes = await crypto.subtle.importKey('raw', dek, 'AES-GCM', true, ['encrypt'])
+    const wrapped = new Uint8Array(await crypto.subtle.wrapKey('raw', aes, kek, 'AES-KW'))
+    const iv = crypto.getRandomValues(new Uint8Array(12))
+    const aad = new Uint8Array([VERSION, 0, ...new TextEncoder().encode(fileId + ownerId)])
+    const content = new TextEncoder().encode('legacy file remains readable')
+    const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, aes, content))
+    const blob = new Uint8Array([VERSION, 0, ...kemCT, ...wrapped, ...iv, ...ciphertext])
+    const result = await decryptFile(blob, sk, fileId, ownerId)
+    expect(result.plaintext).toEqual(content)
+    zeroFill(dek); zeroFill(ss); zeroFill(result.dek)
+  })
+  it('rejects unreasonable Argon2 parameters before derivation', async () => {
+    await expect(deriveWrappingKey('password', 'salt', { t: 1, m: 2 ** 32, p: 1, dkLen: 32 })).rejects.toThrow('Unsupported')
   })
 })

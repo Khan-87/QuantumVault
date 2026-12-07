@@ -26,10 +26,6 @@ interface SidebarProps {
 const navItems: { id: NavView; label: string; icon: string }[] = [
   { id: "dashboard", label: "Dashboard", icon: "grid_view" },
   { id: "all-files", label: "All Files", icon: "folder_open" },
-  { id: "signatures", label: "Signatures", icon: "draw" },
-  { id: "send-and-track", label: "Send and Track", icon: "bar_chart" },
-  { id: "shared", label: "Shared", icon: "group" },
-  { id: "file-requests", label: "File Requests", icon: "upload_file" },
   { id: "deleted-files", label: "Deleted Files", icon: "delete" },
 ]
 

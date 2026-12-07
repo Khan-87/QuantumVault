@@ -4,11 +4,13 @@ import { useState } from "react"
 import { LoginView } from "@/components/login-view"
 import { Dashboard } from "@/components/dashboard"
 
+import { clearVaultState } from "@/lib/vault-state"
+import { clearSessionPrivateKey } from "@/lib/session-keys"
+
 export interface UserSession {
   token: string
   email: string
   kyberPublicKey: Uint8Array
-  kyberPrivateKey: Uint8Array
   vaultKey?: CryptoKey
 }
 
@@ -18,8 +20,8 @@ export default function Page() {
   if (!session) {
     return (
       <LoginView
-        onSignIn={(token, email, kyberPublicKey, kyberPrivateKey) => {
-          setSession({ token, email, kyberPublicKey, kyberPrivateKey })
+        onSignIn={(token, email, kyberPublicKey) => {
+          setSession({ token, email, kyberPublicKey })
         }}
       />
     )
@@ -28,7 +30,7 @@ export default function Page() {
   return (
     <Dashboard
       session={session}
-      onSignOut={() => setSession(null)}
+      onSignOut={() => { clearSessionPrivateKey(); clearVaultState(); setSession(null) }}
     />
   )
 }

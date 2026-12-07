@@ -1,5 +1,6 @@
 "use client"
 
+import { flushVaultState } from "@/lib/vault-state"
 import { useMemo, useState, useEffect, useRef } from "react"
 import { Sidebar, type NavView } from "@/components/sidebar"
 import { Topbar } from "@/components/topbar"
@@ -9,7 +10,7 @@ import { FileTable } from "@/components/file-table"
 import { AccountSettings } from "@/components/account-settings"
 import { DeletedFilesView } from "@/components/deleted-files-view"
 import { type VaultFile, type FileType } from "@/lib/mock-data"
-import { fetchUserFiles, uploadEncryptedFile, downloadEncryptedFile, deleteFile, type FileRecord } from "@/lib/api"
+import { renameSessionFile, fetchUserFiles, resolveSessionFileRecords, uploadEncryptedFile, downloadSessionFile, deleteFile, type FileRecord } from "@/lib/api"
 import { deriveDeterministicUUID } from "@/lib/crypto"
 import { type UserSession } from "@/app/page"
 import { createFolder, loadFileFolderMap, assignFileToFolder } from "@/lib/folder-store"
@@ -32,10 +33,11 @@ function inferType(name: string): FileType {
 }
 
 function mapRecordToFile(record: FileRecord): VaultFile & { iv: string } {
+  const name = record.fileName || "Encrypted file"
   return {
     id: record.fileId,
-    name: record.fileName,
-    type: inferType(record.fileName),
+    name,
+    type: inferType(name),
     size: record.fileSize,
     uploadedAt: record.uploadTimestamp,
     status: record.fileStatus === "uploaded" ? "synced" : "processing",
@@ -50,6 +52,22 @@ export function Dashboard({
   session: UserSession
   onSignOut: () => void
 }) {
+  const [syncError, setSyncError] = useState<string | null>(null)
+  const [syncPending, setSyncPending] = useState(false)
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent).detail
+      setSyncError(detail.error); setSyncPending(detail.pending)
+    }
+    const guard = (event: BeforeUnloadEvent) => { if (syncPending || syncError) { event.preventDefault(); event.returnValue = "" } }
+    window.addEventListener("qv-vault-sync", handler)
+    window.addEventListener("beforeunload", guard)
+    return () => { window.removeEventListener("qv-vault-sync", handler); window.removeEventListener("beforeunload", guard) }
+  }, [syncPending, syncError])
+  async function signOutSafely() {
+    try { await flushVaultState(); onSignOut() }
+    catch (error) { setSyncError(error instanceof Error ? error.message : "Could not save changes") }
+  }
   const [view, setView] = useState<NavView>("all-files")
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [files, setFiles] = useState<(VaultFile & { iv: string })[]>([])
@@ -66,7 +84,7 @@ export function Dashboard({
     () => ({
       name: session.email.split("@")[0].replace(/[._-]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
       email: session.email,
-      plan: "Enterprise Quantum Pro",
+      plan: "Personal vault",
       memberSince: new Date().toLocaleDateString("en-US"),
     }),
     [session.email]
@@ -78,12 +96,13 @@ export function Dashboard({
       try {
         setLoading(true)
         const records = await fetchUserFiles(session.token)
+        const decrypted = await resolveSessionFileRecords(records, ownerId)
         const loadedTrash = loadTrash(session.email)
         setTrashItems(loadedTrash)
 
         // Filter out items that are currently in trash
         const trashIdSet = new Set(loadedTrash.map((t) => t.id))
-        setFiles(records.filter((r) => !trashIdSet.has(r.fileId)).map(mapRecordToFile))
+        setFiles(decrypted.filter((r) => !trashIdSet.has(r.fileId)).map(mapRecordToFile))
       } catch (error) {
         console.error("Failed to load files:", error)
       } finally {
@@ -91,16 +110,17 @@ export function Dashboard({
       }
     }
     loadFiles()
-  }, [session.token, session.email])
+  }, [session.token, session.email, ownerId])
 
   const used = useMemo(() => files.reduce((sum, f) => sum + f.size, 0), [files])
 
   async function handleRefresh() {
     try {
       const records = await fetchUserFiles(session.token)
+      const decrypted = await resolveSessionFileRecords(records, ownerId)
       const loadedTrash = loadTrash(session.email)
       const trashIdSet = new Set(loadedTrash.map((t) => t.id))
-      setFiles(records.filter((r) => !trashIdSet.has(r.fileId)).map(mapRecordToFile))
+      setFiles(decrypted.filter((r) => !trashIdSet.has(r.fileId)).map(mapRecordToFile))
     } catch (error) {
       console.error("Failed to refresh files:", error)
     }
@@ -112,13 +132,11 @@ export function Dashboard({
 
     try {
       showToast(`Decrypting "${file.name}" with ML-KEM-768 key...`)
-      await downloadEncryptedFile(
+      await downloadSessionFile(
         session.token,
         file.id,
         file.name,
-        session.kyberPrivateKey,
-        ownerId,
-        session.vaultKey
+        ownerId
       )
       showToast(`"${file.name}" decrypted and downloaded.`)
     } catch (error) {
@@ -127,9 +145,14 @@ export function Dashboard({
     }
   }
 
-  function handleRename(id: string, name: string) {
-    setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, name } : f)))
-    showToast(`Renamed to "${name}"`)
+  async function handleRename(id: string, name: string) {
+    try {
+      await renameSessionFile(session.token, id, name, ownerId)
+      setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, name } : f)))
+      showToast(`Renamed to "${name}"`)
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Rename failed")
+    }
   }
 
   // Soft delete: moves to Trash store
@@ -206,7 +229,7 @@ export function Dashboard({
       await deleteFile(session.token, id)
       const updated = removeFromTrash(session.email, id)
       setTrashItems(updated)
-      showToast("File permanently deleted from storage.")
+      showToast("File removed from your vault. Retained backups follow the storage retention policy.")
     } catch (error) {
       console.error("Permanent delete failed:", error)
       showToast("Failed to delete file from AWS storage.")
@@ -215,16 +238,18 @@ export function Dashboard({
 
   // Empty entire trash
   async function handleEmptyTrash() {
+    let failed = 0
     for (const item of trashItems) {
       try {
         await deleteFile(session.token, item.id)
+        removeFromTrash(session.email, item.id)
       } catch (err) {
+        failed++
         console.error("Failed to purge item from AWS:", item.id, err)
       }
     }
-    emptyTrash(session.email)
-    setTrashItems([])
-    showToast("Trash emptied permanently.")
+    setTrashItems(loadTrash(session.email))
+    showToast(failed ? `${failed} files could not be deleted. They remain in Trash; please retry.` : "Trash emptied.")
   }
 
   function showToast(msg: string) {
@@ -249,6 +274,11 @@ export function Dashboard({
 
   return (
     <div className="min-h-screen flex bg-surface text-on-surface">
+      {(syncError || syncPending) && <div role="status" className="fixed top-3 left-1/2 z-50 -translate-x-1/2 rounded bg-surface-container p-3 border border-outline-variant">
+        {syncError ? `Changes are not saved: ${syncError}` : "Saving folders and trash…"}
+        {syncError && <button className="ml-3 underline" onClick={() => { void flushVaultState().catch(error => setSyncError(error.message)) }}>Retry</button>}
+        {syncError && <button className="ml-3 underline" onClick={() => { if (window.confirm("Discard unsaved folder and trash changes and sign out? Your stored files will remain.")) onSignOut() }}>Discard unsaved changes and sign out</button>}
+      </div>}
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed bottom-5 right-5 z-50 rounded-lg border border-primary/50 bg-primary-container/90 backdrop-blur-md px-4 py-2.5 text-on-primary-container font-label text-label-md shadow-xl animate-in fade-in slide-in-from-bottom-2">
@@ -261,10 +291,10 @@ export function Dashboard({
         view={view}
         onChange={setView}
         used={used}
-        onSignOut={onSignOut}
+        onSignOut={signOutSafely}
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
-        onUpgradeStorage={() => showToast("Storage upgrade plans: 1 TB, 5 TB, and Unlimited.")}
+        onUpgradeStorage={() => showToast("Storage upgrades are not available yet.")}
       />
 
       {/* Main Workspace Area */}
@@ -274,7 +304,7 @@ export function Dashboard({
           onSearch={setSearch}
           userEmail={session.email}
           onOpenSidebar={() => setSidebarOpen(true)}
-          onInviteMembers={() => showToast("Member invitation sent to email.")}
+          onInviteMembers={() => showToast("Invitations are not available yet.")}
         />
 
         <main className="flex-1 px-4 lg:px-6 py-6 flex flex-col gap-6 max-w-7xl w-full">
@@ -411,7 +441,7 @@ export function Dashboard({
               </div>
             </div>
           ) : (
-            <AccountSettings user={user} />
+            <AccountSettings user={user} token={session.token} onPasswordChanged={signOutSafely} />
           )}
         </main>
       </div>

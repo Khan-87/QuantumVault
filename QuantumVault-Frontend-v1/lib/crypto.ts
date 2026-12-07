@@ -1,7 +1,7 @@
 "use client"
 
-import { MlKem768 } from "mlkem"
-import { argon2id } from "@noble/hashes/argon2"
+import { ml_kem768 } from "@noble/post-quantum/ml-kem.js"
+import { argon2id } from "hash-wasm"
 
 /**
  * QuantumVault client-side crypto (v2)
@@ -39,6 +39,8 @@ export const VERSION = 0x02
 
 /** Flags byte: bit 0 = gzip-compressed plaintext. */
 export const FLAG_GZIP = 0b00000001
+export const FLAG_PADDED = 0b00000010
+export const PADDING_BLOCK_SIZE = 16 * 1024
 
 /** ML-KEM-768 ciphertext length (bytes). */
 export const KEM_CT_LEN = 1088
@@ -341,8 +343,7 @@ export async function wrapDekForRecipient(
   }
   assertUUID(fileId, "fileId")
 
-  const kem = new MlKem768()
-  const [kemCT, ss] = await kem.encap(recipientPublicKey)
+  const { cipherText: kemCT, sharedSecret: ss } = ml_kem768.encapsulate(recipientPublicKey)
   try {
     const kek = await deriveKek(ss, kemCT, fileId)
     const dekKey = await importDekKey(dek)
@@ -366,8 +367,7 @@ export async function unwrapDek(
   assertWrappedKey(wrappedKey)
   assertUUID(fileId, "fileId")
 
-  const kem = new MlKem768()
-  const ss = await kem.decap(wrappedKey.kemCT, privateKey)
+  const ss = ml_kem768.decapsulate(wrappedKey.kemCT, privateKey)
   try {
     const kek = await deriveKek(ss, wrappedKey.kemCT, fileId)
     const dekKey = await crypto.subtle.unwrapKey(
@@ -427,6 +427,14 @@ export async function encryptFile(
       // CompressionStream unavailable/failed — proceed uncompressed.
     }
   }
+
+  // Encrypt the payload length inside the padded plaintext. Legacy v2 blobs
+  // without this flag remain readable. Compression precedes padding.
+  const padded = new Uint8Array(Math.ceil((data.length + 4) / PADDING_BLOCK_SIZE) * PADDING_BLOCK_SIZE)
+  new DataView(padded.buffer).setUint32(0, data.length)
+  padded.set(data, 4)
+  data = padded
+  flags |= FLAG_PADDED
 
   // ── Fresh DEK per file ──
   const dek = crypto.getRandomValues(new Uint8Array(DEK_LEN))
@@ -490,7 +498,7 @@ export async function decryptFile(
     throw new Error("Decryption failed")
   }
   const flags = blob[1]
-  if ((flags & ~FLAG_GZIP) !== 0) {
+  if ((flags & ~(FLAG_GZIP | FLAG_PADDED)) !== 0) {
     throw new Error("Decryption failed")
   }
 
@@ -508,8 +516,7 @@ export async function decryptFile(
     assertWrappedKey(envelope)
 
     // ── Unwrap the DEK ──
-    const kem = new MlKem768()
-    ss = await kem.decap(envelope.kemCT, privateKey)
+      ss = ml_kem768.decapsulate(envelope.kemCT, privateKey)
     const kek = await deriveKek(ss, envelope.kemCT, fileId)
     const dekKey = await crypto.subtle.unwrapKey(
       "raw",
@@ -530,6 +537,13 @@ export async function decryptFile(
     )
     let plaintext: Uint8Array = new Uint8Array(plaintextBuf)
 
+    if ((flags & FLAG_PADDED) !== 0) {
+      if (plaintext.length < 4 || plaintext.length % PADDING_BLOCK_SIZE !== 0) throw new Error("Decryption failed")
+      const length = new DataView(plaintext.buffer, plaintext.byteOffset, plaintext.byteLength).getUint32(0)
+      if (length > plaintext.length - 4 || length > MAX_FILE_SIZE) throw new Error("Decryption failed")
+      plaintext = plaintext.slice(4, 4 + length)
+    }
+    if (plaintext.length > MAX_FILE_SIZE) throw new Error("Decryption failed")
     if ((flags & FLAG_GZIP) !== 0) {
       plaintext = await gzipDecompress(plaintext, MAX_FILE_SIZE)
     }
@@ -606,9 +620,40 @@ export async function generateIdentity(): Promise<{
   publicKey: Uint8Array
   privateKey: Uint8Array
 }> {
-  const kem = new MlKem768()
-  const [publicKey, privateKey] = await kem.generateKeyPair()
+  const { publicKey, secretKey: privateKey } = ml_kem768.keygen()
   return { publicKey, privateKey }
+}
+
+/**
+ * Check that a private key really matches a public key.
+ *
+ * Used after restoring the encrypted key backup at login: a server that swapped
+ * the stored public key or backup would otherwise cause confusing decryption
+ * failures later. Encapsulate to the public key, decapsulate with the private
+ * key, and compare the two shared secrets without an early exit. JavaScript
+ * does not provide a constant-time execution guarantee.
+ */
+export async function verifyKeyPair(
+  publicKey: Uint8Array,
+  privateKey: Uint8Array,
+): Promise<boolean> {
+  if (publicKey.length !== PUBKEY_LEN) return false
+  let ss1: Uint8Array | undefined
+  let ss2: Uint8Array | undefined
+  try {
+    const { cipherText: kemCT, sharedSecret } = ml_kem768.encapsulate(publicKey)
+    ss1 = sharedSecret
+    ss2 = ml_kem768.decapsulate(kemCT, privateKey)
+    if (ss1.length !== ss2.length) return false
+    let diff = 0
+    for (let i = 0; i < ss1.length; i++) diff |= ss1[i] ^ ss2[i]
+    return diff === 0
+  } catch {
+    return false
+  } finally {
+    if (ss1) zeroFill(ss1)
+    if (ss2) zeroFill(ss2)
+  }
 }
 
 /**
@@ -620,11 +665,19 @@ export async function deriveWrappingKey(
   salt: string,
   params: Argon2Params = DEFAULT_ARGON2_PARAMS,
 ): Promise<{ authKey: string; wrappingKey: CryptoKey }> {
-  const masterBytes = argon2id(encoder.encode(password), encoder.encode(salt), {
-    t: params.t,
-    m: params.m,
-    p: params.p,
-    dkLen: params.dkLen,
+  if (![params.t, params.m, params.p, params.dkLen].every(Number.isSafeInteger) ||
+      params.t < 1 || params.t > 10 || params.m < 8192 || params.m > 262144 ||
+      params.p < 1 || params.p > 8 || params.dkLen !== 32) {
+    throw new Error("Unsupported password derivation parameters")
+  }
+  const masterBytes = await argon2id({
+    password: encoder.encode(password),
+    salt: encoder.encode(salt),
+    memorySize: params.m,
+    iterations: params.t,
+    parallelism: params.p,
+    hashLength: params.dkLen,
+    outputType: "binary",
   })
 
   try {

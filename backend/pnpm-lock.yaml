@@ -43,8 +43,8 @@ importers:
         specifier: ^24.13.2
         version: 24.13.2
       aws-cdk:
-        specifier: 2.1128.0
-        version: 2.1128.0
+        specifier: 2.1149.0
+        version: 2.1149.0
       esbuild:
         specifier: ^0.28.1
         version: 0.28.1
@@ -965,8 +965,8 @@ packages:
       - yaml
       - mime-types
 
-  aws-cdk@2.1128.0:
-    resolution: {integrity: sha512-CXPl6Yu0gDqrS2GYDPoMCQbdJFS0tupzN8nuaTku3fewTdQJhHGK/2QpwMV/mVgsTTHB9riXT3Zt/k4trh8tCw==}
+  aws-cdk@2.1149.0:
+    resolution: {integrity: sha512-Cj6iGj/lVCf8iSFNZeSjpTbh42yO1uINg9pSYcBJ3wfTwWRk0xQGu2YAi/iON+RWEWGJlJNT+TNewBx05Wd9Sw==}
     engines: {node: '>= 18.0.0'}
     hasBin: true
 
@@ -2920,7 +2920,7 @@ snapshots:
       '@aws-cdk/cloud-assembly-schema': 54.4.0
       constructs: 10.6.0
 
-  aws-cdk@2.1128.0: {}
+  aws-cdk@2.1149.0: {}
 
   babel-jest@30.4.1(@babel/core@7.29.7):
     dependencies:

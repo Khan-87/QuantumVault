@@ -3,7 +3,7 @@ import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb';
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { CORS_HEADERS, verifyJwt } from './auth-utils';
+import { CORS_HEADERS, ownerIdForEmail, verifyJwt } from './auth-utils';
 
 const ddbClient = new DynamoDBClient({});
 const docClient = DynamoDBDocumentClient.from(ddbClient);
@@ -11,8 +11,17 @@ const s3Client = new S3Client({});
 
 const FILES_TABLE = process.env.FILES_TABLE || 'QuantumVault-Files';
 const BUCKET_NAME = process.env.BUCKET_NAME || '';
-const JWT_SECRET = process.env.JWT_SECRET || 'quantum-vault-secret-key-change-me';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) throw new Error('JWT_SECRET environment variable is required');
 
+/**
+ * Return a short-lived pre-signed GET URL for the encrypted blob.
+ *
+ * Accepts `GET /files/{fileId}/download` and the older
+ * `POST /files/download-url` with `{ fileId }`. The response includes the
+ * encrypted metadata and wrapped DEK so the browser can decrypt locally; the
+ * server never returns plaintext or a plaintext filename.
+ */
 export const handler: APIGatewayProxyHandler = async (event) => {
   const authHeader = event.headers.Authorization || event.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) {
@@ -32,25 +41,28 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     };
   }
 
-  if (!event.body) {
+  let fileId = event.pathParameters?.fileId ?? event.queryStringParameters?.fileId;
+  if (!fileId && event.body) {
+    try {
+      fileId = JSON.parse(event.body).fileId;
+    } catch {
+      return {
+        statusCode: 400,
+        headers: CORS_HEADERS,
+        body: JSON.stringify({ error: 'Invalid JSON body' }),
+      };
+    }
+  }
+
+  if (!fileId) {
     return {
       statusCode: 400,
       headers: CORS_HEADERS,
-      body: JSON.stringify({ error: 'Request body is required' }),
+      body: JSON.stringify({ error: 'fileId is required' }),
     };
   }
 
   try {
-    const { fileId } = JSON.parse(event.body);
-
-    if (!fileId) {
-      return {
-        statusCode: 400,
-        headers: CORS_HEADERS,
-        body: JSON.stringify({ error: 'fileId is required' }),
-      };
-    }
-
     const result = await docClient.send(
       new GetCommand({ TableName: FILES_TABLE, Key: { fileId } })
     );
@@ -64,8 +76,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
       };
     }
 
-    // Verify ownership
-    if (file.ownerID !== user.email) {
+    if (file.ownerID !== ownerIdForEmail(user.email)) {
       return {
         statusCode: 403,
         headers: CORS_HEADERS,
@@ -73,16 +84,17 @@ export const handler: APIGatewayProxyHandler = async (event) => {
       };
     }
 
-    // Generate pre-signed GET URLs for ciphertext and wrapped key
-    const ciphertextUrl = await getSignedUrl(
+    if (!file.s3CiphertextKey) {
+      return {
+        statusCode: 409,
+        headers: CORS_HEADERS,
+        body: JSON.stringify({ error: 'File has no ciphertext object' }),
+      };
+    }
+
+    const downloadUrl = await getSignedUrl(
       s3Client,
       new GetObjectCommand({ Bucket: BUCKET_NAME, Key: file.s3CiphertextKey }),
-      { expiresIn: 900 }
-    );
-
-    const wrappedKeyUrl = await getSignedUrl(
-      s3Client,
-      new GetObjectCommand({ Bucket: BUCKET_NAME, Key: file.s3WrappedKeyRef }),
       { expiresIn: 900 }
     );
 
@@ -90,14 +102,15 @@ export const handler: APIGatewayProxyHandler = async (event) => {
       statusCode: 200,
       headers: CORS_HEADERS,
       body: JSON.stringify({
-        ciphertextUrl,
-        wrappedKeyUrl,
-        iv: file.iv,
-        fileName: file.fileName,
+        fileId,
+        downloadUrl,
+        fileSize: file.fileSize,
+        encryptedMetadata: file.encryptedMetadata,
+        wrappedKey: file.wrappedKey,
       }),
     };
   } catch (error: any) {
-    console.error('Error generating download URLs:', error);
+    console.error('Error generating download URL:', error);
     return {
       statusCode: 500,
       headers: CORS_HEADERS,

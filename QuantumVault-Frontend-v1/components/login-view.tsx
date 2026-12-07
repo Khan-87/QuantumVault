@@ -2,16 +2,8 @@
 
 import { useState } from "react"
 import { Lock, Mail, User, Loader2 } from "lucide-react"
-import { fetchUserSalt, loginUser, registerUser } from "@/lib/api"
-import {
-  generateIdentity,
-  deriveWrappingKey,
-  createPrivateKeyBackup,
-  restorePrivateKey,
-  DEFAULT_ARGON2_PARAMS,
-  uint8ToBase64,
-  base64ToUint8,
-} from "@/lib/crypto"
+import { openVaultSession } from "@/lib/auth-session"
+import { passwordPolicyError } from "@/lib/password-policy"
 
 export function LoginView({
   onSignIn,
@@ -19,8 +11,7 @@ export function LoginView({
   onSignIn: (
     token: string,
     email: string,
-    kyberPublicKey: Uint8Array,
-    kyberPrivateKey: Uint8Array
+    kyberPublicKey: Uint8Array
   ) => void
 }) {
   const [isRegistering, setIsRegistering] = useState(false)
@@ -45,8 +36,9 @@ export function LoginView({
         setError("Passwords do not match")
         return
       }
-      if (password.length < 8) {
-        setError("Password must be at least 8 characters")
+      const policyError = passwordPolicyError(password)
+      if (policyError) {
+        setError(policyError)
         return
       }
     } else {
@@ -59,65 +51,14 @@ export function LoginView({
     setLoading(true)
 
     try {
-      if (isRegistering) {
-        // ── REGISTRATION (Zero-Knowledge) ──
-        const randomBytes = new Uint8Array(16)
-        crypto.getRandomValues(randomBytes)
-        const salt = Array.from(randomBytes).map((b) => b.toString(16).padStart(2, "0")).join("")
-
-        const [{ authKey, wrappingKey }, { publicKey, privateKey }] = await Promise.all([
-          deriveWrappingKey(password, salt, DEFAULT_ARGON2_PARAMS),
-          generateIdentity(),
-        ])
-
-        const { backup, nonce } = await createPrivateKeyBackup(privateKey, wrappingKey)
-        const kyberPubKeyBase64 = uint8ToBase64(publicKey)
-        const { token } = await registerUser(
-          email,
-          authKey,
-          salt,
-          kyberPubKeyBase64,
-          backup,
-          nonce,
-          DEFAULT_ARGON2_PARAMS,
-          firstName,
-          lastName
-        )
-
-        onSignIn(token, email, publicKey, privateKey)
-      } else {
-        // ── LOGIN (Zero-Knowledge) ──
-        const saltData = await fetchUserSalt(email)
-        if (!saltData?.salt) {
-          setError("Invalid email or password")
-          setLoading(false)
-          return
-        }
-
-        const { authKey, wrappingKey } = await deriveWrappingKey(
-          password,
-          saltData.salt,
-          saltData.argon2Params || DEFAULT_ARGON2_PARAMS
-        )
-
-        const { token, kyberPublicKey, encryptedPrivateKey, privateKeyNonce } = await loginUser(
-          email,
-          authKey
-        )
-
-        if (!encryptedPrivateKey || !privateKeyNonce || !kyberPublicKey) {
-          throw new Error("Account is missing encrypted key backup")
-        }
-
-        const privateKey = await restorePrivateKey(encryptedPrivateKey, privateKeyNonce, wrappingKey)
-        const publicKey = base64ToUint8(kyberPublicKey)
-
-        onSignIn(token, email, publicKey, privateKey)
-      }
+      const result = await openVaultSession(email, password, isRegistering ? { firstName, lastName } : undefined)
+      onSignIn(result.token, result.email, result.kyberPublicKey)
     } catch (err: any) {
       console.error(err)
       setError(err.message || "An authentication error occurred")
     } finally {
+      setPassword("")
+      setConfirmPassword("")
       setLoading(false)
     }
   }
@@ -144,6 +85,7 @@ export function LoginView({
         </div>
 
         <div className="rounded-xl border border-outline-variant bg-surface-container-low p-6 sm:p-8 shadow-xl">
+          <p className="mb-4 text-sm text-on-surface-variant">Your password unlocks your files. If you forget it, we cannot recover them. New passwords require 12 characters with uppercase, lowercase, a number, and a symbol.</p>
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             {error && (
               <div className="rounded-md bg-error-container/40 border border-error/50 p-3 text-xs text-on-error-container">

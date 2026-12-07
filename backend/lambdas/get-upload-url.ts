@@ -1,10 +1,11 @@
 import { APIGatewayProxyHandler } from 'aws-lambda';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import * as crypto from 'crypto';
-import { CORS_HEADERS, verifyJwt } from './auth-utils';
+import { CORS_HEADERS, ownerIdForEmail, verifyJwt } from './auth-utils';
+
+import { initializeUsage, STORAGE_QUOTA } from './storage-quota';
 
 const ddbClient = new DynamoDBClient({});
 const docClient = DynamoDBDocumentClient.from(ddbClient);
@@ -12,8 +13,25 @@ const s3Client = new S3Client({});
 
 const FILES_TABLE = process.env.FILES_TABLE || 'QuantumVault-Files';
 const BUCKET_NAME = process.env.BUCKET_NAME || '';
-const JWT_SECRET = process.env.JWT_SECRET || 'quantum-vault-secret-key-change-me';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) throw new Error('JWT_SECRET environment variable is required');
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** kemCT (1088) + wrappedDEK (40), base64-encoded. */
+const WRAPPED_KEY_BASE64_LEN = 1504;
+const MAX_FILE_SIZE = 200 * 1024 * 1024 + 16 * 1024 + 1158;
+
+function badRequest(message: string) {
+  return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: message }) };
+}
+
+/**
+ * Create a v2 file record and return a pre-signed S3 PUT URL.
+ *
+ * The client has already encrypted the file. This handler never sees plaintext
+ * content, a plaintext filename, a DEK, or the user's private key. It only stores
+ * the opaque encrypted metadata, the ML-KEM wrapped DEK, and the S3 object key.
+ */
 export const handler: APIGatewayProxyHandler = async (event) => {
   const authHeader = event.headers.Authorization || event.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) {
@@ -33,79 +51,83 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     };
   }
 
-  if (!event.body) {
-    return {
-      statusCode: 400,
-      headers: CORS_HEADERS,
-      body: JSON.stringify({ error: 'Request body is required' }),
-    };
-  }
+  if (!event.body) return badRequest('Request body is required');
 
   try {
-    const { fileName, fileSize, iv } = JSON.parse(event.body);
+    const body = JSON.parse(event.body);
+    const { fileId, fileSize, encryptedMetadata, wrappedKey } = body;
 
-    if (!fileName) {
-      return {
-        statusCode: 400,
-        headers: CORS_HEADERS,
-        body: JSON.stringify({ error: 'fileName is required' }),
-      };
+    if (typeof fileId !== 'string' || !UUID_RE.test(fileId)) {
+      return badRequest('fileId must be a UUID');
+    }
+    if (
+      typeof fileSize !== 'number' ||
+      !Number.isSafeInteger(fileSize) ||
+      fileSize < 0 ||
+      fileSize > MAX_FILE_SIZE
+    ) {
+      return badRequest('fileSize must be a non-negative integer');
+    }
+    if (typeof encryptedMetadata !== 'string' || encryptedMetadata.length === 0 || encryptedMetadata.length > 32768) {
+      return badRequest('encryptedMetadata is required');
+    }
+    if (typeof wrappedKey !== 'string' || wrappedKey.length !== WRAPPED_KEY_BASE64_LEN) {
+      return badRequest('wrappedKey must be a base64-encoded ML-KEM envelope');
     }
 
-    const fileId = crypto.randomUUID();
-    const s3CiphertextKey = `vaults/${user.email}/${fileId}/ciphertext.enc`;
-    const s3WrappedKeyRef = `vaults/${user.email}/${fileId}/wrapped-key.bin`;
+    const ownerID = ownerIdForEmail(user.email);
+    const s3CiphertextKey = `vaults/${ownerID}/${fileId}/ciphertext.enc`;
 
-    // Generate pre-signed PUT URLs for encrypted payload & wrapped key
     const ciphertextUrl = await getSignedUrl(
       s3Client,
       new PutObjectCommand({
         Bucket: BUCKET_NAME,
         Key: s3CiphertextKey,
         ContentType: 'application/octet-stream',
+        ContentLength: fileSize,
       }),
       { expiresIn: 900 }
     );
 
-    const wrappedKeyUrl = await getSignedUrl(
-      s3Client,
-      new PutObjectCommand({
-        Bucket: BUCKET_NAME,
-        Key: s3WrappedKeyRef,
-        ContentType: 'application/octet-stream',
-      }),
-      { expiresIn: 900 }
-    );
-
-    // Save initial file metadata in DynamoDB
+    await initializeUsage(docClient, user.email, ownerID);
     await docClient.send(
-      new PutCommand({
+      new TransactWriteCommand({ TransactItems: [{ Update: {
+        TableName: process.env.USERS_TABLE, Key: { email: user.email },
+        UpdateExpression: 'SET storageUsed = storageUsed + :size',
+        ConditionExpression: 'storageUsed <= :remaining',
+        ExpressionAttributeValues: { ':size': fileSize, ':remaining': STORAGE_QUOTA - fileSize },
+      } }, { Put: {
         TableName: FILES_TABLE,
         Item: {
           fileId,
-          ownerID: user.email,
-          fileName,
-          fileSize: fileSize || 0,
+          ownerID,
+          fileSize,
+          encryptedMetadata,
+          wrappedKey,
           s3CiphertextKey,
-          s3WrappedKeyRef,
-          iv: iv || '',
           fileStatus: 'pending',
           uploadTimestamp: new Date().toISOString(),
         },
-      })
+        // A client-generated UUID must never overwrite another record.
+        ConditionExpression: 'attribute_not_exists(fileId)',
+      } }] })
     );
 
     return {
       statusCode: 200,
       headers: CORS_HEADERS,
-      body: JSON.stringify({
-        fileId,
-        ciphertextUrl,
-        wrappedKeyUrl,
-      }),
+      body: JSON.stringify({ fileId, uploadUrl: ciphertextUrl }),
     };
   } catch (error: any) {
-    console.error('Error generating upload URLs:', error);
+    if (error?.name === 'TransactionCanceledException') return { statusCode: 409, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Storage quota exceeded or file already exists' }) };
+    if (error?.name === 'ConditionalCheckFailedException') {
+      return {
+        statusCode: 409,
+        headers: CORS_HEADERS,
+        body: JSON.stringify({ error: 'File id already exists' }),
+      };
+    }
+    console.error('Error creating file record:', error);
     return {
       statusCode: 500,
       headers: CORS_HEADERS,

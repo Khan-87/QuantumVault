@@ -1,0 +1,264 @@
+import { mockClient } from 'aws-sdk-client-mock';
+import {
+  DeleteCommand,
+  DynamoDBDocumentClient,
+  GetCommand,
+  PutCommand,
+  QueryCommand,
+  UpdateCommand,
+  TransactWriteCommand,
+} from '@aws-sdk/lib-dynamodb';
+import { DeleteObjectCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { signJwt, ownerIdForEmail } from '../lambdas/auth-utils';
+import { handler as createFile } from '../lambdas/get-upload-url';
+import { handler as confirmUpload } from '../lambdas/confirm-upload';
+import { handler as getDownload } from '../lambdas/get-download-url';
+import { handler as listFiles } from '../lambdas/list-files';
+import { handler as deleteFile } from '../lambdas/delete-file';
+
+const ddbMock = mockClient(DynamoDBDocumentClient);
+const s3Mock = mockClient(S3Client);
+
+const JWT_SECRET = process.env.JWT_SECRET!;
+const ALICE = 'alice@example.com';
+const BOB = 'bob@example.com';
+const aliceToken = signJwt({ email: ALICE }, JWT_SECRET);
+const bobToken = signJwt({ email: BOB }, JWT_SECRET);
+
+const FILE_ID = '11111111-1111-4111-8111-111111111111';
+const WRAPPED_KEY = Buffer.alloc(1128, 1).toString('base64');
+const ENCRYPTED_METADATA = Buffer.from('encrypted metadata').toString('base64');
+
+function event(overrides: Record<string, any> = {}, token = aliceToken) {
+  return {
+    headers: { Authorization: `Bearer ${token}` },
+    body: null,
+    pathParameters: null,
+    queryStringParameters: null,
+    ...overrides,
+  } as any;
+}
+
+function jsonBody(response: any) {
+  return JSON.parse(response.body);
+}
+
+/** Invoke a Lambda handler with the event/context/callback signature. */
+function run(handler: any, evt: any): Promise<any> {
+  return Promise.resolve(handler(evt, {}, () => {}));
+}
+
+beforeEach(() => {
+  ddbMock.reset();
+  s3Mock.reset();
+});
+
+describe('POST /files (createFile)', () => {
+  it('stores hashed owner id and returns a presigned upload URL', async () => {
+    ddbMock.on(GetCommand).resolves({ Item: { email: ALICE, storageUsed: 0 } });
+    ddbMock.on(TransactWriteCommand).resolves({});
+
+    const response = await run(createFile,
+      event({
+        body: JSON.stringify({
+          fileId: FILE_ID,
+          fileSize: 1234,
+          encryptedMetadata: ENCRYPTED_METADATA,
+          wrappedKey: WRAPPED_KEY,
+        }),
+      })
+    );
+
+    expect(response.statusCode).toBe(200);
+    const body = jsonBody(response);
+    expect(body.fileId).toBe(FILE_ID);
+    expect(body.uploadUrl).toMatch(/^https:\/\//);
+
+    const put = (ddbMock.commandCalls(TransactWriteCommand)[0].args[0].input as any).TransactItems[1].Put;
+    expect(put.Item.ownerID).toBe(ownerIdForEmail(ALICE));
+    expect(put.Item.ownerID).not.toContain(ALICE);
+    expect(put.Item.fileName).toBeUndefined();
+    expect(put.Item.encryptedMetadata).toBe(ENCRYPTED_METADATA);
+    expect(put.ConditionExpression).toContain('attribute_not_exists');
+  });
+
+  it('rejects a missing token and malformed fields', async () => {
+    const missingAuth = await run(createFile,
+      event({ body: JSON.stringify({ fileId: FILE_ID, fileSize: 1, encryptedMetadata: 'x', wrappedKey: WRAPPED_KEY }) }, '')
+    );
+    expect(missingAuth.statusCode).toBe(401);
+
+    const badId = await run(createFile,
+      event({
+        body: JSON.stringify({
+          fileId: 'not-a-uuid',
+          fileSize: 1,
+          encryptedMetadata: 'x',
+          wrappedKey: WRAPPED_KEY,
+        }),
+      })
+    );
+    expect(badId.statusCode).toBe(400);
+
+    const badKey = await run(createFile,
+      event({
+        body: JSON.stringify({
+          fileId: FILE_ID,
+          fileSize: 1,
+          encryptedMetadata: 'x',
+          wrappedKey: 'short',
+        }),
+      })
+    );
+    expect(badKey.statusCode).toBe(400);
+    expect(ddbMock.commandCalls(PutCommand)).toHaveLength(0);
+  });
+});
+
+describe('POST /files/{fileId}/confirm', () => {
+  it('marks an uploaded object as uploaded after checking ownership and size', async () => {
+    ddbMock.on(GetCommand).resolves({
+      Item: {
+        fileId: FILE_ID,
+        ownerID: ownerIdForEmail(ALICE),
+        fileSize: 1234,
+        s3CiphertextKey: 'vaults/alice/file.enc',
+      },
+    });
+    s3Mock.on(HeadObjectCommand).resolves({ ContentLength: 1234 });
+    ddbMock.on(UpdateCommand).resolves({});
+
+    const response = await run(confirmUpload, event({ pathParameters: { fileId: FILE_ID } }));
+
+    expect(response.statusCode).toBe(200);
+    expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(1);
+  });
+
+  it('does not let another user confirm the record', async () => {
+    ddbMock.on(GetCommand).resolves({
+      Item: {
+        fileId: FILE_ID,
+        ownerID: ownerIdForEmail(ALICE),
+        fileSize: 1234,
+        s3CiphertextKey: 'vaults/alice/file.enc',
+      },
+    });
+
+    const response = await run(confirmUpload,
+      event({ pathParameters: { fileId: FILE_ID } }, bobToken)
+    );
+
+    expect(response.statusCode).toBe(403);
+    expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0);
+  });
+
+  it('rejects an object whose size differs from the record', async () => {
+    ddbMock.on(GetCommand).resolves({
+      Item: {
+        fileId: FILE_ID,
+        ownerID: ownerIdForEmail(ALICE),
+        fileSize: 1234,
+        s3CiphertextKey: 'vaults/alice/file.enc',
+      },
+    });
+    s3Mock.on(HeadObjectCommand).resolves({ ContentLength: 999 });
+
+    const response = await run(confirmUpload, event({ pathParameters: { fileId: FILE_ID } }));
+    expect(response.statusCode).toBe(400);
+    expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0);
+  });
+});
+
+describe('GET /files/{fileId}/download', () => {
+  it('returns the encrypted metadata and wrapped key, never a filename', async () => {
+    ddbMock.on(GetCommand).resolves({
+      Item: {
+        fileId: FILE_ID,
+        ownerID: ownerIdForEmail(ALICE),
+        fileSize: 1234,
+        s3CiphertextKey: 'vaults/alice/file.enc',
+        encryptedMetadata: ENCRYPTED_METADATA,
+        wrappedKey: WRAPPED_KEY,
+      },
+    });
+
+    const response = await run(getDownload, event({ pathParameters: { fileId: FILE_ID } }));
+    expect(response.statusCode).toBe(200);
+
+    const body = jsonBody(response);
+    expect(body.downloadUrl).toMatch(/^https:\/\//);
+    expect(body.encryptedMetadata).toBe(ENCRYPTED_METADATA);
+    expect(body.wrappedKey).toBe(WRAPPED_KEY);
+    expect(body.fileName).toBeUndefined();
+  });
+
+  it('rejects a different owner', async () => {
+    ddbMock.on(GetCommand).resolves({
+      Item: {
+        fileId: FILE_ID,
+        ownerID: ownerIdForEmail(ALICE),
+        s3CiphertextKey: 'vaults/alice/file.enc',
+      },
+    });
+
+    const response = await run(getDownload,
+      event({ pathParameters: { fileId: FILE_ID } }, bobToken)
+    );
+    expect(response.statusCode).toBe(403);
+  });
+});
+
+describe('GET /files (listFiles)', () => {
+  it('queries by the hashed owner id and returns projected records', async () => {
+    ddbMock.on(QueryCommand).resolves({
+      Items: [{ fileId: FILE_ID, fileSize: 1234, encryptedMetadata: ENCRYPTED_METADATA }],
+    });
+
+    const response = await run(listFiles, event());
+    expect(response.statusCode).toBe(200);
+    expect(jsonBody(response).files).toHaveLength(1);
+
+    const query = ddbMock.commandCalls(QueryCommand)[0].args[0].input as any;
+    expect(query.IndexName).toBe('ownerID-index');
+    expect(query.ExpressionAttributeValues[':ownerID']).toBe(ownerIdForEmail(ALICE));
+    expect(query.ProjectionExpression).not.toContain('s3CiphertextKey');
+  });
+});
+
+describe('DELETE /files/{fileId}', () => {
+  it('deletes the S3 object and the DynamoDB record for the owner', async () => {
+    ddbMock.on(GetCommand).resolves({
+      Item: {
+        fileId: FILE_ID,
+        ownerID: ownerIdForEmail(ALICE),
+        s3CiphertextKey: 'vaults/alice/file.enc',
+      },
+    });
+    ddbMock.on(GetCommand, { TableName: process.env.USERS_TABLE }).resolves({ Item: { email: ALICE, storageUsed: 1234 } });
+    ddbMock.on(TransactWriteCommand).resolves({});
+    s3Mock.on(DeleteObjectCommand).resolves({});
+    ddbMock.on(DeleteCommand).resolves({});
+
+    const response = await run(deleteFile, event({ pathParameters: { fileId: FILE_ID } }));
+    expect(response.statusCode).toBe(200);
+    expect(s3Mock.commandCalls(DeleteObjectCommand)).toHaveLength(1);
+    expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(1);
+  });
+
+  it('refuses to delete another user’s record', async () => {
+    ddbMock.on(GetCommand).resolves({
+      Item: {
+        fileId: FILE_ID,
+        ownerID: ownerIdForEmail(ALICE),
+        s3CiphertextKey: 'vaults/alice/file.enc',
+      },
+    });
+
+    const response = await run(deleteFile,
+      event({ pathParameters: { fileId: FILE_ID } }, bobToken)
+    );
+    expect(response.statusCode).toBe(403);
+    expect(s3Mock.commandCalls(DeleteObjectCommand)).toHaveLength(0);
+    expect(ddbMock.commandCalls(DeleteCommand)).toHaveLength(0);
+  });
+});

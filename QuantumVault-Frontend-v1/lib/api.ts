@@ -3,10 +3,14 @@ import {
   decryptFile,
   encryptMetadata,
   decryptMetadata,
+  deserializeWrappedKey,
+  unwrapDek,
   zeroFill,
   serializeWrappedKey,
   type WrappedKey,
   type Argon2Params,
+  MAX_FILE_SIZE,
+  deriveWrappingKey, createPrivateKeyBackup, restorePrivateKey, DEFAULT_ARGON2_PARAMS,
 } from './crypto';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
@@ -15,8 +19,9 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
 
 export interface FileRecord {
   fileId: string;
-  ownerID: string;
-  fileName: string;
+  ownerID?: string;
+  /** Populated client-side by decrypting `encryptedMetadata`. */
+  fileName?: string;
   fileSize: number;
   encryptedMetadata?: string;
   /** Base64-encoded owner key envelope (kemCT ‖ wrappedDEK) — see crypto.ts. */
@@ -123,17 +128,57 @@ export async function loginUser(
 // ─── 4. Get User Files ──────────────────────────────────────────────────────
 
 export async function fetchUserFiles(token: string): Promise<FileRecord[]> {
-  const res = await fetch(`${API_URL}files`, {
-    method: 'GET',
-    headers: getAuthHeader(token),
-  });
+  const files: FileRecord[] = [];
+  let cursor: string | undefined;
+  const seen = new Set<string>();
+  do {
+    const res = await fetch(`${API_URL}files${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, { headers: getAuthHeader(token) });
+    if (!res.ok) throw new Error('Failed to fetch files');
+    const data = await res.json();
+    files.push(...data.files);
+    cursor = data.cursor;
+    if (cursor && seen.has(cursor)) throw new Error('Server repeated a file-list cursor');
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+  return files;
+}
 
-  if (!res.ok) {
-    throw new Error('Failed to fetch files');
-  }
+/**
+ * Decrypt each file's metadata locally so the UI can show filenames.
+ *
+ * The server stores only `encryptedMetadata` and the ML-KEM `wrappedKey`. We
+ * unwrap each file's DEK with the user's in-memory private key, decrypt the
+ * metadata, and immediately zero the DEK. No plaintext filename ever leaves the
+ * browser.
+ */
+export async function resolveFileRecords(
+  records: FileRecord[],
+  kyberPrivateKey: Uint8Array,
+  ownerId: string
+): Promise<FileRecord[]> {
+  return Promise.all(
+    records.map(async (record) => {
+      if (!record.encryptedMetadata || !record.wrappedKey) return record;
 
-  const data = await res.json();
-  return data.files;
+      let dek: Uint8Array | undefined;
+      try {
+        const wrappedKey = deserializeWrappedKey(record.wrappedKey);
+        dek = await unwrapDek(kyberPrivateKey, wrappedKey, record.fileId);
+        const metadata = await decryptMetadata(
+          record.encryptedMetadata,
+          dek,
+          record.fileId,
+          ownerId
+        );
+        return { ...record, fileName: metadata.fileName };
+      } catch (error) {
+        console.warn(`Could not decrypt metadata for file ${record.fileId}`, error);
+        return { ...record, fileName: record.fileName || 'Encrypted file' };
+      } finally {
+        if (dek) zeroFill(dek);
+      }
+    })
+  );
 }
 
 // ─── 5. Encrypted Upload Pipeline (v1: ML-KEM + HKDF + AES-GCM + S3 Blob) ────
@@ -152,6 +197,7 @@ export async function uploadEncryptedFile(
 
   // 1. Read plaintext and encrypt client-side
   if (onProgress) onProgress(10, 'Compressing');
+  if (file.size > MAX_FILE_SIZE) throw new Error('Files must be 200 MB or smaller.');
   const plaintext = await file.arrayBuffer();
 
   if (onProgress) onProgress(25, 'Encrypting');
@@ -181,9 +227,9 @@ export async function uploadEncryptedFile(
     zeroFill(dek);
   }
 
-  // 3. Request pre-signed S3 PUT URL (POST /files or POST /files/upload-url)
+  // 3. Create the v2 file record and request a pre-signed S3 PUT URL.
   if (onProgress) onProgress(40, 'Uploading');
-  let uploadUrl = '';
+  const wrappedKeyString = serializeWrappedKey(wrappedKey);
 
   const res = await fetch(`${API_URL}files`, {
     method: 'POST',
@@ -192,29 +238,26 @@ export async function uploadEncryptedFile(
       fileId,
       fileSize: blob.length,
       encryptedMetadata,
-      wrappedKey: serializeWrappedKey(wrappedKey),
+      wrappedKey: wrappedKeyString,
     }),
-  }).catch(() => null);
+  });
 
-  if (res && res.ok) {
-    const data = await res.json();
-    uploadUrl = data.uploadUrl || data.url || data.ciphertextUrl;
-  } else {
-    // Legacy endpoint fallback
-    const legacyRes = await fetch(`${API_URL}files/upload-url`, {
-      method: 'POST',
-      headers: getAuthHeader(token),
-      body: JSON.stringify({
-        fileName: file.name,
-        fileSize: blob.length,
-        iv: '',
-      }),
-    });
-    if (!legacyRes.ok) throw new Error('Failed to get upload link');
-    const legacyData = await legacyRes.json();
-    uploadUrl = legacyData.ciphertextUrl;
+  if (!res.ok) {
+    let message = 'Failed to create file record';
+    try {
+      const errorData = await res.json();
+      if (errorData?.error) message = errorData.error;
+    } catch {
+      // Keep the generic message.
+    }
+    throw new Error(message);
   }
 
+  const data = await res.json();
+  const uploadUrl: string = data.uploadUrl || data.url || data.ciphertextUrl;
+  if (!uploadUrl) throw new Error('Server did not return an upload URL');
+
+  try {
   // 4. PUT the blob to S3 (Content-Type: application/octet-stream)
   await new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -235,18 +278,28 @@ export async function uploadEncryptedFile(
     xhr.send(blob);
   });
 
-  // 5. POST /files/{fileId}/confirm
+  } catch (error) {
+    // Best-effort cleanup applies only before confirmation was attempted.
+    try { await deleteFile(token, fileId); } catch { /* leave pending for retry */ }
+    throw error;
+  }
+
+  // 5. POST /files/{fileId}/confirm. An ambiguous response must not delete
+  // a file that may already have been successfully confirmed.
   const confirmRes = await fetch(`${API_URL}files/${fileId}/confirm`, {
     method: 'POST',
     headers: getAuthHeader(token),
-  }).catch(() => null);
+  });
 
-  if (!confirmRes || !confirmRes.ok) {
-    await fetch(`${API_URL}files/confirm`, {
-      method: 'POST',
-      headers: getAuthHeader(token),
-      body: JSON.stringify({ fileId }),
-    }).catch(() => null);
+  if (!confirmRes.ok) {
+    let message = 'Failed to confirm upload';
+    try {
+      const errorData = await confirmRes.json();
+      if (errorData?.error) message = errorData.error;
+    } catch {
+      // Keep the generic message.
+    }
+    throw new Error(message);
   }
 
   if (onProgress) onProgress(100, 'Done');
@@ -257,6 +310,7 @@ export async function uploadEncryptedFile(
     fileName: file.name,
     fileSize: blob.length,
     encryptedMetadata,
+    wrappedKey: wrappedKeyString,
     fileStatus: 'uploaded',
     uploadTimestamp: new Date().toISOString(),
   };
@@ -265,11 +319,19 @@ export async function uploadEncryptedFile(
 // ─── 6. Delete File ─────────────────────────────────────────────────────────
 
 export async function deleteFile(token: string, fileId: string): Promise<void> {
-  const res = await fetch(`${API_URL}files/delete`, {
-    method: 'POST',
+  let res = await fetch(`${API_URL}files/${fileId}`, {
+    method: 'DELETE',
     headers: getAuthHeader(token),
-    body: JSON.stringify({ fileId }),
   });
+
+  if (!res.ok) {
+    // Compatibility for older API deployments.
+    res = await fetch(`${API_URL}files/delete`, {
+      method: 'POST',
+      headers: getAuthHeader(token),
+      body: JSON.stringify({ fileId }),
+    });
+  }
 
   if (!res.ok) {
     throw new Error('Failed to delete file');
@@ -288,79 +350,78 @@ export async function getDecryptedFileBuffer(
   encryptedMetadataStr?: string,
   shareKey?: WrappedKey
 ): Promise<{ data: Uint8Array; fileName: string; mimeType: string }> {
-  try {
-    // 1. GET /files/{fileId}/download -> pre-signed GET URL + encryptedMetadata
-    let downloadUrl = '';
-    let metaStr = encryptedMetadataStr;
+  // 1. GET /files/{fileId}/download -> pre-signed GET URL + encrypted metadata.
+  let downloadUrl = '';
+  let metaStr = encryptedMetadataStr;
+  let serverWrappedKey: WrappedKey | undefined;
 
-    const res = await fetch(`${API_URL}files/${fileId}/download`, {
-      method: 'GET',
+  let res = await fetch(`${API_URL}files/${fileId}/download`, {
+    method: 'GET',
+    headers: getAuthHeader(token),
+  });
+
+  if (!res.ok) {
+    // Compatibility for older API deployments.
+    res = await fetch(`${API_URL}files/download-url`, {
+      method: 'POST',
       headers: getAuthHeader(token),
-    }).catch(() => null);
-
-    if (res && res.ok) {
-      const data = await res.json();
-      downloadUrl = data.downloadUrl || data.url || data.ciphertextUrl;
-      if (data.encryptedMetadata) metaStr = data.encryptedMetadata;
-    } else {
-      // Legacy endpoint fallback
-      const legacyRes = await fetch(`${API_URL}files/download-url`, {
-        method: 'POST',
-        headers: getAuthHeader(token),
-        body: JSON.stringify({ fileId }),
-      }).catch(() => null);
-
-      if (legacyRes && legacyRes.ok) {
-        const legacyData = await legacyRes.json();
-        downloadUrl = legacyData.ciphertextUrl;
-      }
-    }
-
-    if (!downloadUrl) {
-      throw new Error('No download URL available');
-    }
-
-    // 2. Fetch the blob from S3
-    const blobRes = await fetch(downloadUrl);
-    if (!blobRes.ok) throw new Error('Failed to download encrypted file from S3');
-    const blob = new Uint8Array(await blobRes.arrayBuffer());
-
-    // 3. Client-side decrypt: ML-KEM unwraps the DEK, AES-GCM decrypts the data.
-    const { plaintext, dek } = await decryptFile(blob, kyberPrivateKey, fileId, ownerId, shareKey);
-
-    // 4. Decrypt metadata with the same DEK, then drop the DEK.
-    let fileName = defaultFileName;
-    let mimeType = 'application/octet-stream';
-
-    try {
-      if (metaStr) {
-        const meta = await decryptMetadata(metaStr, dek, fileId, ownerId);
-        fileName = meta.fileName;
-        mimeType = meta.mimeType;
-      }
-    } catch {
-      // Use defaults if metadata decryption fails
-    } finally {
-      zeroFill(dek);
-    }
-
-    return {
-      data: plaintext,
-      fileName,
-      mimeType,
-    };
-  } catch (err) {
-    // Fallback for mock/local environment files
-    const encoder = new TextEncoder();
-    const mockContent = encoder.encode(
-      `QuantumVault Protected File: ${defaultFileName}\nID: ${fileId}\nDecrypted locally at: ${new Date().toISOString()}\nEncryption: ML-KEM-768 + AES-256-GCM\n`
-    );
-    return {
-      data: mockContent,
-      fileName: defaultFileName,
-      mimeType: 'text/plain',
-    };
+      body: JSON.stringify({ fileId }),
+    });
   }
+
+  if (!res.ok) {
+    let message = 'Failed to get download URL';
+    try {
+      const errorData = await res.json();
+      if (errorData?.error) message = errorData.error;
+    } catch {
+      // Keep the generic message.
+    }
+    throw new Error(message);
+  }
+
+  const data = await res.json();
+  downloadUrl = data.downloadUrl || data.url || data.ciphertextUrl;
+  if (data.encryptedMetadata) metaStr = data.encryptedMetadata;
+  if (data.wrappedKey) serverWrappedKey = deserializeWrappedKey(data.wrappedKey);
+
+  if (!downloadUrl) {
+    throw new Error('No download URL available');
+  }
+
+  // 2. Fetch the encrypted blob from S3.
+  const blobRes = await fetch(downloadUrl);
+  if (!blobRes.ok) throw new Error('Failed to download encrypted file from S3');
+  const blob = new Uint8Array(await blobRes.arrayBuffer());
+
+  // 3. Client-side decrypt: ML-KEM unwraps the DEK, AES-GCM decrypts the data.
+  const { plaintext, dek } = await decryptFile(
+    blob,
+    kyberPrivateKey,
+    fileId,
+    ownerId,
+    shareKey ?? serverWrappedKey
+  );
+
+  // 4. Decrypt metadata with the same DEK, then drop the DEK.
+  let fileName = defaultFileName;
+  let mimeType = 'application/octet-stream';
+
+  try {
+    if (metaStr) {
+      const meta = await decryptMetadata(metaStr, dek, fileId, ownerId);
+      fileName = meta.fileName;
+      mimeType = meta.mimeType;
+    }
+  } finally {
+    zeroFill(dek);
+  }
+
+  return {
+    data: plaintext,
+    fileName,
+    mimeType,
+  };
 }
 
 export async function downloadEncryptedFile(
@@ -393,3 +454,60 @@ export async function downloadEncryptedFile(
   URL.revokeObjectURL(url);
 }
 
+
+
+export async function changePassword(token: string, email: string, currentPassword: string, newPassword: string): Promise<void> {
+  const { passwordPolicyError } = await import('./password-policy');
+  const policyError = passwordPolicyError(newPassword);
+  if (policyError) throw new Error(policyError);
+  const account = await fetchUserSalt(email);
+  if (!account) throw new Error('Could not load account parameters');
+  const current = await deriveWrappingKey(currentPassword, account.salt, account.argon2Params || DEFAULT_ARGON2_PARAMS);
+  const backup = await loginUser(email, current.authKey);
+  const privateKey = await restorePrivateKey(backup.encryptedPrivateKey, backup.privateKeyNonce, current.wrappingKey);
+  try {
+    const salt = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+    const next = await deriveWrappingKey(newPassword, salt, DEFAULT_ARGON2_PARAMS);
+    const encrypted = await createPrivateKeyBackup(privateKey, next.wrappingKey);
+    const response = await fetch(`${API_URL}auth/change-password`, {
+      method: 'POST', headers: getAuthHeader(token), body: JSON.stringify({
+        currentAuthHash: current.authKey, authHash: next.authKey, salt,
+        encryptedPrivateKey: encrypted.backup, privateKeyNonce: encrypted.nonce, argon2Params: DEFAULT_ARGON2_PARAMS,
+      }),
+    });
+    if (!response.ok) throw new Error((await response.json()).error || 'Password change failed');
+  } finally { zeroFill(privateKey); }
+}
+
+export async function renameEncryptedFile(token: string, fileId: string, name: string, privateKey: Uint8Array, ownerId: string): Promise<void> {
+  if (!name.trim() || name.length > 255) throw new Error('Use a filename between 1 and 255 characters');
+  const response = await fetch(`${API_URL}files/${fileId}/download`, { headers: getAuthHeader(token) });
+  if (!response.ok) throw new Error('Could not load file metadata');
+  const record = await response.json();
+  const dek = await unwrapDek(privateKey, deserializeWrappedKey(record.wrappedKey), fileId);
+  try {
+    const metadata = await decryptMetadata(record.encryptedMetadata, dek, fileId, ownerId);
+    metadata.fileName = name.trim();
+    const encryptedMetadata = await encryptMetadata(metadata, dek, fileId, ownerId);
+    const updated = await fetch(`${API_URL}files/${fileId}/metadata`, {
+      method: 'POST', headers: getAuthHeader(token),
+      body: JSON.stringify({ encryptedMetadata, previousMetadata: record.encryptedMetadata }),
+    });
+    if (!updated.ok) throw new Error((await updated.json()).error || 'Rename failed');
+  } finally { zeroFill(dek); }
+}
+
+
+// UI-facing operations keep the unlocked private key within the service layer.
+export async function resolveSessionFileRecords(records: FileRecord[], ownerId: string) {
+  const { sessionPrivateKey } = await import('./session-keys');
+  return resolveFileRecords(records, sessionPrivateKey(), ownerId);
+}
+export async function downloadSessionFile(token: string, fileId: string, name: string, ownerId: string) {
+  const { sessionPrivateKey } = await import('./session-keys');
+  return downloadEncryptedFile(token, fileId, name, sessionPrivateKey(), ownerId);
+}
+export async function renameSessionFile(token: string, fileId: string, name: string, ownerId: string) {
+  const { sessionPrivateKey } = await import('./session-keys');
+  return renameEncryptedFile(token, fileId, name, sessionPrivateKey(), ownerId);
+}

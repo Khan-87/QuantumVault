@@ -20,7 +20,7 @@ interface FileTableProps {
   loading: boolean
   onDownloadFile: (id: string) => Promise<void>
   onDeleteFile: (id: string) => Promise<void>
-  onRenameFile: (id: string, newName: string) => void
+  onRenameFile: (id: string, newName: string) => Promise<void>
   onRefresh: () => void
 }
 
@@ -125,14 +125,14 @@ export function FileTable({
     onRefresh()
   }
 
-  function handleRenameSubmit(e: React.FormEvent) {
+  async function handleRenameSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!renameTarget || !renameTarget.name.trim()) return
 
     if (renameTarget.isFolder) {
       renameFolder(userEmail, renameTarget.id, renameTarget.name.trim())
     } else {
-      onRenameFile(renameTarget.id, renameTarget.name.trim())
+      await onRenameFile(renameTarget.id, renameTarget.name.trim())
     }
     setRenameTarget(null)
     onRefresh()

@@ -1,0 +1,101 @@
+import { base64ToUint8, uint8ToBase64 } from './crypto'
+
+// Only the encrypted snapshot is sent to the server. Decrypted state is memory-only.
+let activeEmail = ''
+let values: Record<string, unknown> = {}
+let revision = 0
+let key: CryptoKey | null = null
+let token = ''
+let generation = 0
+let tail = Promise.resolve()
+let failure: string | null = null
+let dirty = false
+let conflicted = false
+const encoder = new TextEncoder()
+const endpoint = `${process.env.NEXT_PUBLIC_API_URL || ''}vault-state`
+const headers = () => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' })
+const legacyKeys = (email: string) => [`qv_folders_${email}`, `qv_file_folder_map_${email}`, `qv_trash_${email}`]
+function announce() {
+  window.dispatchEvent(new CustomEvent('qv-vault-sync', { detail: { error: failure, pending: dirty } }))
+}
+export function clearVaultState() {
+  generation++; activeEmail = ''; values = {}; key = null; token = ''; revision = 0
+  failure = null; dirty = false; conflicted = false; tail = Promise.resolve()
+}
+export async function initializeVaultState(email: string, privateKey: Uint8Array, sessionToken: string) {
+  clearVaultState()
+  const currentGeneration = generation
+  email = email.trim().toLowerCase()
+  const material = await crypto.subtle.importKey('raw', privateKey, 'HKDF', false, ['deriveKey'])
+  const derived = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: encoder.encode(email), info: encoder.encode('QV-vault-organization-v1') }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+  const response = await fetch(endpoint, { headers: { Authorization: `Bearer ${sessionToken}` } })
+  if (!response.ok) throw new Error('Could not load encrypted folders and trash. Please retry signing in.')
+  const data = await response.json()
+  let loaded: Record<string, unknown> = {}
+  if (data.encryptedState) {
+    const bytes = base64ToUint8(data.encryptedState)
+    const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12), additionalData: encoder.encode(email) }, derived, bytes.slice(12))
+    loaded = JSON.parse(new TextDecoder().decode(plaintext))
+    if (!loaded || typeof loaded !== 'object' || Array.isArray(loaded)) throw new Error('Invalid vault organization')
+  } else {
+    for (const storageKey of legacyKeys(email)) {
+      const old = localStorage.getItem(storageKey)
+      if (old) loaded[storageKey] = JSON.parse(old)
+    }
+  }
+  if (generation !== currentGeneration) throw new Error('Session changed')
+  activeEmail = email; key = derived; token = sessionToken; values = loaded; revision = data.revision
+  if (!data.encryptedState && Object.keys(loaded).length) {
+    dirty = true
+    await persist()
+    if (failure) throw new Error(failure)
+  }
+  // Only remove local legacy copies after successful encrypted migration.
+  if (!data.encryptedState) for (const storageKey of legacyKeys(email)) localStorage.removeItem(storageKey)
+}
+export function readVaultValue<T>(storageKey: string, fallback: T): T {
+  return structuredClone((values[storageKey] as T) ?? fallback)
+}
+export function writeVaultValue(storageKey: string, value: unknown): void {
+  if (!key || !activeEmail || !storageKey.endsWith(`_${activeEmail}`)) throw new Error('Vault is locked')
+  if (conflicted) throw new Error('Another device changed this vault. Sign in again to reload.')
+  values[storageKey] = structuredClone(value)
+  dirty = true
+  announce()
+  const expected = generation
+  tail = tail.then(async () => { if (expected === generation) await persist() })
+}
+async function persist() {
+  if (!key || !dirty || conflicted) return
+  const expected = generation
+  const serialized = JSON.stringify(values)
+  const capturedKey = key, capturedEmail = activeEmail, capturedHeaders = headers(), capturedRevision = revision
+  try {
+    const iv = crypto.getRandomValues(new Uint8Array(12))
+    const encrypted = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(capturedEmail) }, capturedKey, encoder.encode(serialized)))
+    const bytes = new Uint8Array(12 + encrypted.length); bytes.set(iv); bytes.set(encrypted, 12)
+    const encryptedState = uint8ToBase64(bytes)
+    if (encryptedState.length > 200000) throw new Error('Folder and trash metadata is too large. Restore or remove some trash entries.')
+    if (expected !== generation) return
+    const response = await fetch(endpoint, { method: 'PUT', headers: capturedHeaders, body: JSON.stringify({ encryptedState, revision: capturedRevision }) })
+    if (expected !== generation) return
+    if (!response.ok) {
+      if (response.status === 409) conflicted = true
+      throw new Error((await response.json()).error || 'Could not save folders and trash')
+    }
+    revision = (await response.json()).revision
+    failure = null
+    dirty = JSON.stringify(values) !== serialized
+    // Legacy copies are removed only once the cloud save succeeds.
+    for (const storageKey of legacyKeys(capturedEmail)) localStorage.removeItem(storageKey)
+  } catch (error) {
+    if (expected !== generation) return
+    failure = error instanceof Error ? error.message : 'Vault changes are not saved'
+  }
+  if (expected === generation) announce()
+}
+export async function flushVaultState(): Promise<void> {
+  tail = tail.then(() => persist())
+  await tail
+  if (failure || dirty) throw new Error(failure || 'Vault changes are still saving')
+}

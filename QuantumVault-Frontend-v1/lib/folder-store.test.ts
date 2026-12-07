@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest"
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import {
   createFolder,
   renameFolder,
@@ -9,6 +9,8 @@ import {
   loadFileFolderMap,
   FOLDER_COLORS,
 } from "./folder-store"
+
+import { initializeVaultState, flushVaultState, clearVaultState } from "./vault-state"
 
 describe("folder-store", () => {
   const testEmail = "tester@quantumvault.io"
@@ -21,11 +23,17 @@ describe("folder-store", () => {
     clear: () => storageMap.clear(),
   }
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    clearVaultState()
     storageMap.clear()
     ;(globalThis as any).window = globalThis
     ;(globalThis as any).localStorage = mockLocalStorage
+    ;(globalThis as any).dispatchEvent = vi.fn()
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async (_url, init) => new Response(JSON.stringify(init?.method === 'PUT' ? { revision: JSON.parse(init.body).revision + 1 } : { encryptedState: null, revision: 0 }), { status: 200 })))
+    await initializeVaultState(testEmail, new Uint8Array(32).fill(1), "test-token")
   })
+
+  afterEach(async () => { await flushVaultState(); clearVaultState(); vi.unstubAllGlobals() })
 
   it("creates and loads folders", () => {
     const folder = createFolder(testEmail, "Research", "cyan")

@@ -1,3 +1,4 @@
+import { readVaultValue, writeVaultValue } from "./vault-state"
 import { type FileType } from "@/lib/mock-data"
 
 export interface TrashItem {
@@ -18,9 +19,7 @@ function getTrashKey(email: string): string {
 export function loadTrash(email: string): TrashItem[] {
   if (typeof window === "undefined") return []
   try {
-    const raw = localStorage.getItem(getTrashKey(email))
-    if (!raw) return []
-    return JSON.parse(raw)
+    return readVaultValue<TrashItem[]>(getTrashKey(email), [])
   } catch (e) {
     console.error("Failed to load trash from localStorage:", e)
     return []
@@ -30,9 +29,9 @@ export function loadTrash(email: string): TrashItem[] {
 export function saveTrash(email: string, items: TrashItem[]): void {
   if (typeof window === "undefined") return
   try {
-    localStorage.setItem(getTrashKey(email), JSON.stringify(items))
+    writeVaultValue(getTrashKey(email), items)
   } catch (e) {
-    console.error("Failed to save trash to localStorage:", e)
+    throw e
   }
 }
 
@@ -59,8 +58,8 @@ export function removeFromTrash(email: string, id: string): TrashItem[] {
 export function emptyTrash(email: string): void {
   if (typeof window === "undefined") return
   try {
-    localStorage.removeItem(getTrashKey(email))
+    writeVaultValue(getTrashKey(email), [])
   } catch (e) {
-    console.error("Failed to empty trash:", e)
+    throw e
   }
 }

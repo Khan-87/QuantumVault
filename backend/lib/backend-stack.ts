@@ -3,6 +3,7 @@ import { Construct } from 'constructs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as apigateway from 'aws-cdk-lib/aws-apigateway';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as path from 'path';
@@ -13,8 +14,10 @@ export class BackendStack extends cdk.Stack {
 
     // ─── 1. S3 Bucket for Encrypted Storage ─────────────────────────────────
     const storageBucket = new s3.Bucket(this, 'QuantumVaultStorage', {
-      removalPolicy: cdk.RemovalPolicy.DESTROY,
-      autoDeleteObjects: true,
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      enforceSSL: true,
+      versioned: true,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
       cors: [
         {
           allowedMethods: [
@@ -24,7 +27,7 @@ export class BackendStack extends cdk.Stack {
             s3.HttpMethods.DELETE,
             s3.HttpMethods.HEAD,
           ],
-          allowedOrigins: ['*'],
+          allowedOrigins: ['https://quantumvault0.netlify.app'],
           allowedHeaders: ['*'],
           exposedHeaders: ['ETag'],
         },
@@ -35,14 +38,16 @@ export class BackendStack extends cdk.Stack {
     const usersTable = new dynamodb.Table(this, 'QuantumVaultUsersV2', {
       partitionKey: { name: 'email', type: dynamodb.AttributeType.STRING },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
-      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
 
     // New Files table: fileId as PK, with GSI on ownerID for listing user's files
     const filesTable = new dynamodb.Table(this, 'QuantumVaultFilesV2', {
       partitionKey: { name: 'fileId', type: dynamodb.AttributeType.STRING },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
-      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
 
     // GSI to query files by ownerID (user's email)
@@ -52,12 +57,23 @@ export class BackendStack extends cdk.Stack {
     });
 
     // ─── 3. Shared Environment Variables ────────────────────────────────────
-    const jwtSecret = 'quantum-vault-secret-key-change-me'; // Use SecretsManager in production
+    // Never ship a hard-coded signing key. CDK generates a random secret and
+    // injects it as a CloudFormation dynamic reference at deploy time.
+    const jwtSecret = new secretsmanager.Secret(this, 'JwtSigningSecret', {
+      description: 'HS256 signing secret for QuantumVault API tokens',
+      generateSecretString: {
+        excludePunctuation: true,
+        passwordLength: 48,
+      },
+    });
+
+    const enumerationSecret = new secretsmanager.Secret(this, 'EnumerationSecret', { generateSecretString: { passwordLength: 48, excludePunctuation: true } });
+
     const environment = {
       USERS_TABLE: usersTable.tableName,
       FILES_TABLE: filesTable.tableName,
       BUCKET_NAME: storageBucket.bucketName,
-      JWT_SECRET: jwtSecret,
+      JWT_SECRET: jwtSecret.secretValue.unsafeUnwrap(),
     };
 
     const bundling = {
@@ -65,6 +81,7 @@ export class BackendStack extends cdk.Stack {
       sourceMap: true,
       externalModules: ['@aws-sdk/*'],
     };
+    const depsLockFilePath = path.join(__dirname, '../package-lock.json');
 
     // ─── 4. Lambda Functions ────────────────────────────────────────────────
 
@@ -72,67 +89,91 @@ export class BackendStack extends cdk.Stack {
     const getSaltLambda = new NodejsFunction(this, 'GetSaltHandler', {
       entry: path.join(__dirname, '../lambdas/get-salt.ts'),
       handler: 'handler',
-      runtime: lambda.Runtime.NODEJS_20_X,
-      environment,
+      runtime: lambda.Runtime.NODEJS_24_X,
+      environment: { USERS_TABLE: usersTable.tableName, ENUMERATION_SECRET: enumerationSecret.secretValue.unsafeUnwrap() },
       bundling,
+      depsLockFilePath,
     });
 
     const registerLambda = new NodejsFunction(this, 'RegisterHandler', {
       entry: path.join(__dirname, '../lambdas/register.ts'),
       handler: 'handler',
-      runtime: lambda.Runtime.NODEJS_20_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       environment,
       bundling,
+      depsLockFilePath,
     });
 
     const loginLambda = new NodejsFunction(this, 'LoginHandler', {
       entry: path.join(__dirname, '../lambdas/login.ts'),
       handler: 'handler',
-      runtime: lambda.Runtime.NODEJS_20_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       environment,
       bundling,
+      depsLockFilePath,
     });
 
     // File Lambdas
     const getUploadUrlLambda = new NodejsFunction(this, 'GetUploadUrlHandler', {
       entry: path.join(__dirname, '../lambdas/get-upload-url.ts'),
       handler: 'handler',
-      runtime: lambda.Runtime.NODEJS_20_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       environment,
       bundling,
+      depsLockFilePath,
     });
 
     const listFilesLambda = new NodejsFunction(this, 'ListFilesHandler', {
       entry: path.join(__dirname, '../lambdas/list-files.ts'),
       handler: 'handler',
-      runtime: lambda.Runtime.NODEJS_20_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       environment,
       bundling,
+      depsLockFilePath,
     });
 
     const confirmUploadLambda = new NodejsFunction(this, 'ConfirmUploadHandler', {
       entry: path.join(__dirname, '../lambdas/confirm-upload.ts'),
       handler: 'handler',
-      runtime: lambda.Runtime.NODEJS_20_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       environment,
       bundling,
+      depsLockFilePath,
     });
 
     const getDownloadUrlLambda = new NodejsFunction(this, 'GetDownloadUrlHandler', {
       entry: path.join(__dirname, '../lambdas/get-download-url.ts'),
       handler: 'handler',
-      runtime: lambda.Runtime.NODEJS_20_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       environment,
       bundling,
+      depsLockFilePath,
     });
 
     const deleteFileLambda = new NodejsFunction(this, 'DeleteFileHandler', {
       entry: path.join(__dirname, '../lambdas/delete-file.ts'),
       handler: 'handler',
-      runtime: lambda.Runtime.NODEJS_20_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       environment,
       bundling,
+      depsLockFilePath,
     });
+
+    const changePasswordLambda = new NodejsFunction(this, 'ChangePasswordHandler', {
+      entry: path.join(__dirname, '../lambdas/change-password.ts'), handler: 'handler',
+      runtime: lambda.Runtime.NODEJS_24_X, environment, bundling, depsLockFilePath,
+    });
+    const updateMetadataLambda = new NodejsFunction(this, 'UpdateMetadataHandler', {
+      entry: path.join(__dirname, '../lambdas/update-metadata.ts'), handler: 'handler',
+      runtime: lambda.Runtime.NODEJS_24_X, environment, bundling, depsLockFilePath,
+    });
+    const vaultStateLambda = new NodejsFunction(this, 'VaultStateHandler', {
+      entry: path.join(__dirname, '../lambdas/vault-state.ts'), handler: 'handler',
+      runtime: lambda.Runtime.NODEJS_24_X, environment, bundling, depsLockFilePath,
+    });
+    usersTable.grantReadWriteData(vaultStateLambda);
+    usersTable.grantReadWriteData(changePasswordLambda);
+    filesTable.grantWriteData(updateMetadataLambda);
 
     // ─── 5. Grant Permissions ───────────────────────────────────────────────
     usersTable.grantReadData(getSaltLambda);
@@ -144,8 +185,12 @@ export class BackendStack extends cdk.Stack {
     filesTable.grantReadWriteData(confirmUploadLambda);
     filesTable.grantReadData(getDownloadUrlLambda);
 
-    storageBucket.grantWrite(getUploadUrlLambda);
+    usersTable.grantReadWriteData(getUploadUrlLambda);
+    usersTable.grantReadWriteData(deleteFileLambda);
+    filesTable.grantReadData(deleteFileLambda);
+    storageBucket.grantPut(getUploadUrlLambda);
     storageBucket.grantRead(getDownloadUrlLambda);
+    storageBucket.grantRead(confirmUploadLambda);
 
     filesTable.grantReadWriteData(deleteFileLambda);
     storageBucket.grantReadWrite(deleteFileLambda);
@@ -153,22 +198,43 @@ export class BackendStack extends cdk.Stack {
     // ─── 6. API Gateway ────────────────────────────────────────────────────
     const api = new apigateway.RestApi(this, 'QuantumVaultApi', {
       restApiName: 'QuantumVault Security API',
+      deployOptions: { throttlingRateLimit: 20, throttlingBurstLimit: 40 },
       defaultCorsPreflightOptions: {
-        allowOrigins: apigateway.Cors.ALL_ORIGINS,
+        allowOrigins: ['https://quantumvault0.netlify.app'],
         allowMethods: apigateway.Cors.ALL_METHODS,
         allowHeaders: apigateway.Cors.DEFAULT_HEADERS,
       },
     });
 
+    const vaultState = api.root.addResource('vault-state');
+    vaultState.addMethod('GET', new apigateway.LambdaIntegration(vaultStateLambda));
+    vaultState.addMethod('PUT', new apigateway.LambdaIntegration(vaultStateLambda));
+
     // /auth routes
     const auth = api.root.addResource('auth');
     auth.addResource('salt').addMethod('GET', new apigateway.LambdaIntegration(getSaltLambda));
     auth.addResource('register').addMethod('POST', new apigateway.LambdaIntegration(registerLambda));
+    auth.addResource('change-password').addMethod('POST', new apigateway.LambdaIntegration(changePasswordLambda));
     auth.addResource('login').addMethod('POST', new apigateway.LambdaIntegration(loginLambda));
 
     // /files routes
     const files = api.root.addResource('files');
     files.addMethod('GET', new apigateway.LambdaIntegration(listFilesLambda));
+    // v2 contract: create the record and receive a pre-signed PUT URL.
+    files.addMethod('POST', new apigateway.LambdaIntegration(getUploadUrlLambda));
+
+    const fileById = files.addResource('{fileId}');
+    fileById.addResource('metadata').addMethod('POST', new apigateway.LambdaIntegration(updateMetadataLambda));
+    fileById.addMethod('DELETE', new apigateway.LambdaIntegration(deleteFileLambda));
+    fileById
+      .addResource('confirm')
+      .addMethod('POST', new apigateway.LambdaIntegration(confirmUploadLambda));
+    fileById
+      .addResource('download')
+      .addMethod('GET', new apigateway.LambdaIntegration(getDownloadUrlLambda));
+
+    // Legacy aliases kept so old clients fail with a clear API response rather
+    // than a 403 from API Gateway. They share the same v2 handlers.
     files.addResource('upload-url').addMethod('POST', new apigateway.LambdaIntegration(getUploadUrlLambda));
     files.addResource('confirm').addMethod('POST', new apigateway.LambdaIntegration(confirmUploadLambda));
     files.addResource('download-url').addMethod('POST', new apigateway.LambdaIntegration(getDownloadUrlLambda));

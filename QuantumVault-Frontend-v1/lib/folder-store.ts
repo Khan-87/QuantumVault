@@ -1,3 +1,4 @@
+import { readVaultValue, writeVaultValue } from "./vault-state"
 export type FolderColor = "emerald" | "cyan" | "violet" | "amber" | "rose"
 
 export interface Folder {
@@ -91,9 +92,7 @@ function getMappingKey(email: string): string {
 export function loadFolders(email: string): Folder[] {
   if (typeof window === "undefined") return []
   try {
-    const raw = localStorage.getItem(getFolderKey(email))
-    if (!raw) return []
-    return JSON.parse(raw)
+    return readVaultValue<Folder[]>(getFolderKey(email), [])
   } catch (e) {
     console.error("Failed to load folders from localStorage:", e)
     return []
@@ -103,18 +102,16 @@ export function loadFolders(email: string): Folder[] {
 export function saveFolders(email: string, folders: Folder[]): void {
   if (typeof window === "undefined") return
   try {
-    localStorage.setItem(getFolderKey(email), JSON.stringify(folders))
+    writeVaultValue(getFolderKey(email), folders)
   } catch (e) {
-    console.error("Failed to save folders to localStorage:", e)
+    throw e
   }
 }
 
 export function loadFileFolderMap(email: string): Record<string, string> {
   if (typeof window === "undefined") return {}
   try {
-    const raw = localStorage.getItem(getMappingKey(email))
-    if (!raw) return {}
-    return JSON.parse(raw)
+    return readVaultValue<Record<string, string>>(getMappingKey(email), {})
   } catch (e) {
     console.error("Failed to load file-folder map:", e)
     return {}
@@ -124,16 +121,16 @@ export function loadFileFolderMap(email: string): Record<string, string> {
 export function saveFileFolderMap(email: string, map: Record<string, string>): void {
   if (typeof window === "undefined") return
   try {
-    localStorage.setItem(getMappingKey(email), JSON.stringify(map))
+    writeVaultValue(getMappingKey(email), map)
   } catch (e) {
-    console.error("Failed to save file-folder map:", e)
+    throw e
   }
 }
 
 export function createFolder(email: string, name: string, color: FolderColor): Folder {
   const folders = loadFolders(email)
   const newFolder: Folder = {
-    id: `folder_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    id: crypto.randomUUID(),
     name: name.trim(),
     color,
     createdAt: new Date().toISOString(),

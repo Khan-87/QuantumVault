@@ -70,12 +70,7 @@ export async function downloadFolderAsZip({
       const finalName = sanitizeFileName(fileName || file.name)
       zip.file(finalName, data)
     } catch (err) {
-      console.error(`Failed to decrypt ${file.name}, adding placeholder`, err)
-      const fallbackName = sanitizeFileName(file.name)
-      zip.file(
-        fallbackName,
-        `QuantumVault Protected File: ${file.name}\nSize: ${file.size} bytes\nCreated: ${file.uploadedAt}`
-      )
+      throw new Error(`Could not decrypt ${file.name}. No archive was downloaded.`)
     }
   }
 

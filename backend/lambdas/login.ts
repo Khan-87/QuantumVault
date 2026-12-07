@@ -60,7 +60,13 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     return {
       statusCode: 200,
       headers: CORS_HEADERS,
-      body: JSON.stringify({ token, email: normalizedEmail }),
+      body: JSON.stringify({
+        token,
+        email: normalizedEmail,
+        kyberPublicKey: user.kyberPublicKey || '',
+        encryptedPrivateKey: user.encryptedPrivateKey || '',
+        privateKeyNonce: user.privateKeyNonce || '',
+      }),
     };
   } catch (error: any) {
     console.error('Error during login:', error);

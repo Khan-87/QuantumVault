@@ -19,7 +19,17 @@ export const handler: APIGatewayProxyHandler = async (event) => {
   }
 
   try {
-    const { email, authHash, salt, kyberPublicKey, firstName, lastName } = JSON.parse(event.body);
+    const {
+      email,
+      authHash,
+      salt,
+      kyberPublicKey,
+      encryptedPrivateKey,
+      privateKeyNonce,
+      argon2Params,
+      firstName,
+      lastName,
+    } = JSON.parse(event.body);
 
     if (!email || !authHash || !salt) {
       return {
@@ -57,6 +67,9 @@ export const handler: APIGatewayProxyHandler = async (event) => {
           pbkdf2Salt: salt,
           passwordHash: authHashHashed,
           kyberPublicKey: kyberPublicKey || '',
+          encryptedPrivateKey: encryptedPrivateKey || '',
+          privateKeyNonce: privateKeyNonce || '',
+          argon2Params: argon2Params || null,
           firstName: firstName || '',
           lastName: lastName || '',
           createdAt: new Date().toISOString(),

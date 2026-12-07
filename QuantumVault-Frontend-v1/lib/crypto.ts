@@ -1,6 +1,7 @@
 "use client"
 
 import { MlKem768 } from "mlkem"
+import { argon2id } from "@noble/hashes/argon2"
 
 /**
  * QuantumVault client-side crypto (v2)
@@ -64,11 +65,22 @@ export const HEADER_LEN = 1 + 1 + KEM_CT_LEN + WRAPPED_DEK_LEN + IV_LEN // 1142
 export const MAX_FILE_SIZE = 200 * 1024 * 1024
 
 /**
- * PBKDF2-HMAC-SHA256 work factor. OWASP recommends >= 600,000 iterations.
- * If this feels slow on low-end devices, switch to Argon2id (WASM) instead of
- * lowering it — the password is the root of the whole key hierarchy.
+ * Argon2id parameters for password-based key derivation.
+ * Stored alongside the user's account record so new devices derive the exact same key.
  */
-const PBKDF2_ITERATIONS = 600_000
+export interface Argon2Params {
+  t: number
+  m: number
+  p: number
+  dkLen: number
+}
+
+export const DEFAULT_ARGON2_PARAMS: Argon2Params = {
+  t: 3,
+  m: 65536, // 64 MiB
+  p: 1,
+  dkLen: 32,
+}
 
 /** HKDF context labels (domain separation). */
 const HKDF_KEK_PREFIX = "QV-v2-kek:"
@@ -298,28 +310,6 @@ async function deriveMetadataKey(dek: Uint8Array, fileId: string, ownerId: strin
     false,
     ["encrypt", "decrypt"],
   )
-}
-
-/** PBKDF2-HMAC-SHA256 with a domain-separated salt label. */
-async function pbkdf2(password: string, saltLabel: string, bits: number): Promise<Uint8Array> {
-  const passwordKey = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(password),
-    { name: "PBKDF2" },
-    false,
-    ["deriveBits"],
-  )
-  const derived = await crypto.subtle.deriveBits(
-    {
-      name: "PBKDF2",
-      salt: encoder.encode(saltLabel),
-      iterations: PBKDF2_ITERATIONS,
-      hash: "SHA-256",
-    },
-    passwordKey,
-    bits,
-  )
-  return new Uint8Array(derived)
 }
 
 function assertWrappedKey(wrappedKey: WrappedKey): void {
@@ -609,54 +599,10 @@ export async function decryptMetadata(
   return JSON.parse(decoder.decode(plaintextBuf)) as FileMetadata
 }
 
-// ─── Password-based key derivation ───────────────────────────────────────────
+// ─── Identity & Argon2id + HKDF Key Derivation ───────────────────────────────
 
-/** Derive the 64-byte seed used for deterministic ML-KEM key generation. */
-export async function deriveKyberSeed(password: string, salt: string): Promise<Uint8Array> {
-  return pbkdf2(password, "kyber-seed:" + salt, 512)
-}
-
-/** Deterministically derive an ML-KEM-768 key pair from a 64-byte seed. */
-export async function deriveKyberKeyPair(seed: Uint8Array): Promise<{
-  publicKey: Uint8Array
-  privateKey: Uint8Array
-}> {
-  if (seed.length !== 64) {
-    throw new Error(`Kyber seed must be 64 bytes, got ${seed.length}`)
-  }
-  const kem = new MlKem768()
-  const [publicKey, privateKey] = await kem.deriveKeyPair(seed)
-  return { publicKey, privateKey }
-}
-
-/**
- * Derive the 32-byte "auth hash" sent to the server instead of the password.
- * The server must still hash this with Argon2id before storing it.
- */
-export async function deriveAuthHash(password: string, salt: string): Promise<string> {
-  const bytes = await pbkdf2(password, "auth-hash:" + salt, 256)
-  return Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("")
-}
-
-/**
- * Derive a 256-bit AES-GCM "vault key" from the password.
- * Kept for account-level features; file metadata is now bound to the DEK.
- */
-export async function deriveVaultKey(password: string, salt: string): Promise<CryptoKey> {
-  const raw = await pbkdf2(password, "vault-meta-key:" + salt, 256)
-  return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"])
-}
-
-// ─── Optional: random key pair + password-wrapped secret key ─────────────────
-// The current login flow derives the key pair deterministically from the
-// password, which means changing the password re-keys every file. Use these
-// helpers when you migrate to "generate once, store sk wrapped under password":
-// a password change then only re-wraps `sk`, and files stay readable.
-
-/** Generate a fresh, non-deterministic ML-KEM-768 key pair. */
-export async function generateUserKeyPair(): Promise<{
+/** Generate a fresh, random ML-KEM-768 identity keypair (memory only). */
+export async function generateIdentity(): Promise<{
   publicKey: Uint8Array
   privateKey: Uint8Array
 }> {
@@ -665,43 +611,87 @@ export async function generateUserKeyPair(): Promise<{
   return { publicKey, privateKey }
 }
 
-/** Encrypt an ML-KEM private key under a password. Output: base64(iv ‖ ct+tag). */
-export async function wrapPrivateKey(
-  privateKey: Uint8Array,
+/**
+ * Run Argon2id over `password` + `salt`, then split the derived key material
+ * via HKDF-SHA256 into independent `authKey` (hex) and `wrappingKey` (AES-256-GCM).
+ */
+export async function deriveWrappingKey(
   password: string,
   salt: string,
-): Promise<string> {
-  const raw = await pbkdf2(password, "sk-wrap:" + salt, 256)
-  const key = await crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt"])
-  const iv = crypto.getRandomValues(new Uint8Array(IV_LEN))
-  const aad = encoder.encode("QV-v2-sk-wrap:" + salt)
-  const ciphertext = new Uint8Array(
-    await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad, tagLength: TAG_LEN * 8 }, key, privateKey),
-  )
-  const combined = new Uint8Array(IV_LEN + ciphertext.length)
-  combined.set(iv, 0)
-  combined.set(ciphertext, IV_LEN)
-  return uint8ToBase64(combined)
+  params: Argon2Params = DEFAULT_ARGON2_PARAMS,
+): Promise<{ authKey: string; wrappingKey: CryptoKey }> {
+  const masterBytes = argon2id(encoder.encode(password), encoder.encode(salt), {
+    t: params.t,
+    m: params.m,
+    p: params.p,
+    dkLen: params.dkLen,
+  })
+
+  try {
+    const hkdfKey = await crypto.subtle.importKey("raw", masterBytes, "HKDF", false, [
+      "deriveBits",
+      "deriveKey",
+    ])
+    const hkdfSalt = encoder.encode(salt)
+
+    const authBits = await crypto.subtle.deriveBits(
+      { name: "HKDF", hash: "SHA-256", salt: hkdfSalt, info: encoder.encode("QV-v2-auth") },
+      hkdfKey,
+      256,
+    )
+    const authKey = Array.from(new Uint8Array(authBits))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("")
+
+    const wrappingKey = await crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: hkdfSalt, info: encoder.encode("QV-v2-wrap") },
+      hkdfKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"],
+    )
+
+    return { authKey, wrappingKey }
+  } finally {
+    zeroFill(masterBytes)
+  }
 }
 
-/** Decrypt a private key produced by `wrapPrivateKey`. */
-export async function unwrapPrivateKey(
-  wrappedBase64: string,
-  password: string,
-  salt: string,
-): Promise<Uint8Array> {
-  const combined = base64ToUint8(wrappedBase64)
-  if (combined.length < IV_LEN + TAG_LEN) {
-    throw new Error("Invalid wrapped key")
+/** Encrypt the ML-KEM-768 private key under `wrappingKey`. Returns base64 backup & nonce. */
+export async function createPrivateKeyBackup(
+  privateKey: Uint8Array,
+  wrappingKey: CryptoKey,
+): Promise<{ backup: string; nonce: string }> {
+  const iv = crypto.getRandomValues(new Uint8Array(IV_LEN))
+  const aad = encoder.encode("QV-v2-sk-backup")
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: aad, tagLength: TAG_LEN * 8 },
+      wrappingKey,
+      privateKey,
+    ),
+  )
+  return {
+    backup: uint8ToBase64(ciphertext),
+    nonce: uint8ToBase64(iv),
   }
-  const raw = await pbkdf2(password, "sk-wrap:" + salt, 256)
-  const key = await crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["decrypt"])
-  const iv = combined.slice(0, IV_LEN)
-  const ciphertext = combined.slice(IV_LEN)
-  const aad = encoder.encode("QV-v2-sk-wrap:" + salt)
+}
+
+/** Decrypt the ML-KEM-768 private key backup. Throws if the wrapping key is wrong. */
+export async function restorePrivateKey(
+  backup: string,
+  nonce: string,
+  wrappingKey: CryptoKey,
+): Promise<Uint8Array> {
+  const ciphertext = base64ToUint8(backup)
+  const iv = base64ToUint8(nonce)
+  if (iv.length !== IV_LEN || ciphertext.length < TAG_LEN) {
+    throw new Error("Invalid private key backup")
+  }
+  const aad = encoder.encode("QV-v2-sk-backup")
   const plaintext = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv, additionalData: aad, tagLength: TAG_LEN * 8 },
-    key,
+    wrappingKey,
     ciphertext,
   )
   return new Uint8Array(plaintext)

@@ -18,8 +18,8 @@ export default function Page() {
   if (!session) {
     return (
       <LoginView
-        onSignIn={(token, email, kyberPublicKey, kyberPrivateKey, vaultKey) => {
-          setSession({ token, email, kyberPublicKey, kyberPrivateKey, vaultKey })
+        onSignIn={(token, email, kyberPublicKey, kyberPrivateKey) => {
+          setSession({ token, email, kyberPublicKey, kyberPrivateKey })
         }}
       />
     )

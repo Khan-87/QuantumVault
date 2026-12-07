@@ -34,7 +34,10 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     return {
       statusCode: 200,
       headers: CORS_HEADERS,
-      body: JSON.stringify({ salt: result.Item.pbkdf2Salt }),
+      body: JSON.stringify({
+        salt: result.Item.pbkdf2Salt,
+        argon2Params: result.Item.argon2Params || null,
+      }),
     };
   } catch (error: any) {
     console.error('Error fetching salt:', error);

@@ -3,7 +3,15 @@
 import { useState } from "react"
 import { Lock, Mail, User, Loader2 } from "lucide-react"
 import { fetchUserSalt, loginUser, registerUser } from "@/lib/api"
-import { deriveKyberSeed, deriveKyberKeyPair, deriveAuthHash, deriveVaultKey, uint8ToBase64 } from "@/lib/crypto"
+import {
+  generateIdentity,
+  deriveWrappingKey,
+  createPrivateKeyBackup,
+  restorePrivateKey,
+  DEFAULT_ARGON2_PARAMS,
+  uint8ToBase64,
+  base64ToUint8,
+} from "@/lib/crypto"
 
 export function LoginView({
   onSignIn,
@@ -12,8 +20,7 @@ export function LoginView({
     token: string,
     email: string,
     kyberPublicKey: Uint8Array,
-    kyberPrivateKey: Uint8Array,
-    vaultKey: CryptoKey
+    kyberPrivateKey: Uint8Array
   ) => void
 }) {
   const [isRegistering, setIsRegistering] = useState(false)
@@ -58,36 +65,54 @@ export function LoginView({
         crypto.getRandomValues(randomBytes)
         const salt = Array.from(randomBytes).map((b) => b.toString(16).padStart(2, "0")).join("")
 
-        const [kyberSeed, authHash, vaultKey] = await Promise.all([
-          deriveKyberSeed(password, salt),
-          deriveAuthHash(password, salt),
-          deriveVaultKey(password, salt),
+        const [{ authKey, wrappingKey }, { publicKey, privateKey }] = await Promise.all([
+          deriveWrappingKey(password, salt, DEFAULT_ARGON2_PARAMS),
+          generateIdentity(),
         ])
 
-        const { publicKey, privateKey } = await deriveKyberKeyPair(kyberSeed)
+        const { backup, nonce } = await createPrivateKeyBackup(privateKey, wrappingKey)
         const kyberPubKeyBase64 = uint8ToBase64(publicKey)
-        const { token } = await registerUser(email, authHash, salt, kyberPubKeyBase64, firstName, lastName)
+        const { token } = await registerUser(
+          email,
+          authKey,
+          salt,
+          kyberPubKeyBase64,
+          backup,
+          nonce,
+          DEFAULT_ARGON2_PARAMS,
+          firstName,
+          lastName
+        )
 
-        onSignIn(token, email, publicKey, privateKey, vaultKey)
+        onSignIn(token, email, publicKey, privateKey)
       } else {
         // ── LOGIN (Zero-Knowledge) ──
-        const salt = await fetchUserSalt(email)
-        if (!salt) {
+        const saltData = await fetchUserSalt(email)
+        if (!saltData?.salt) {
           setError("Invalid email or password")
           setLoading(false)
           return
         }
 
-        const [kyberSeed, authHash, vaultKey] = await Promise.all([
-          deriveKyberSeed(password, salt),
-          deriveAuthHash(password, salt),
-          deriveVaultKey(password, salt),
-        ])
+        const { authKey, wrappingKey } = await deriveWrappingKey(
+          password,
+          saltData.salt,
+          saltData.argon2Params || DEFAULT_ARGON2_PARAMS
+        )
 
-        const { publicKey, privateKey } = await deriveKyberKeyPair(kyberSeed)
-        const { token } = await loginUser(email, authHash)
+        const { token, kyberPublicKey, encryptedPrivateKey, privateKeyNonce } = await loginUser(
+          email,
+          authKey
+        )
 
-        onSignIn(token, email, publicKey, privateKey, vaultKey)
+        if (!encryptedPrivateKey || !privateKeyNonce || !kyberPublicKey) {
+          throw new Error("Account is missing encrypted key backup")
+        }
+
+        const privateKey = await restorePrivateKey(encryptedPrivateKey, privateKeyNonce, wrappingKey)
+        const publicKey = base64ToUint8(kyberPublicKey)
+
+        onSignIn(token, email, publicKey, privateKey)
       }
     } catch (err: any) {
       console.error(err)

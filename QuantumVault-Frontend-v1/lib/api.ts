@@ -6,6 +6,7 @@ import {
   zeroFill,
   serializeWrappedKey,
   type WrappedKey,
+  type Argon2Params,
 } from './crypto';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
@@ -39,7 +40,9 @@ function getAuthHeader(token: string) {
 
 // ─── 1. Fetch User Salt ──────────────────────────────────────────────────────
 
-export async function fetchUserSalt(email: string): Promise<string | null> {
+export async function fetchUserSalt(
+  email: string
+): Promise<{ salt: string; argon2Params?: Argon2Params } | null> {
   try {
     const res = await fetch(`${API_URL}auth/salt?email=${encodeURIComponent(email)}`);
     if (!res.ok) {
@@ -47,7 +50,7 @@ export async function fetchUserSalt(email: string): Promise<string | null> {
       throw new Error('Failed to fetch salt');
     }
     const data = await res.json();
-    return data.salt;
+    return { salt: data.salt, argon2Params: data.argon2Params };
   } catch (error) {
     console.error('Error fetching salt:', error);
     return null;
@@ -61,13 +64,26 @@ export async function registerUser(
   authHash: string,
   salt: string,
   kyberPublicKey: string,
+  encryptedPrivateKey: string,
+  privateKeyNonce: string,
+  argon2Params: Argon2Params,
   firstName?: string,
   lastName?: string
 ): Promise<{ token: string; email: string }> {
   const res = await fetch(`${API_URL}auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, authHash, salt, kyberPublicKey, firstName, lastName }),
+    body: JSON.stringify({
+      email,
+      authHash,
+      salt,
+      kyberPublicKey,
+      encryptedPrivateKey,
+      privateKeyNonce,
+      argon2Params,
+      firstName,
+      lastName,
+    }),
   });
 
   if (!res.ok) {
@@ -83,7 +99,13 @@ export async function registerUser(
 export async function loginUser(
   email: string,
   authHash: string
-): Promise<{ token: string; email: string }> {
+): Promise<{
+  token: string;
+  email: string;
+  kyberPublicKey: string;
+  encryptedPrivateKey: string;
+  privateKeyNonce: string;
+}> {
   const res = await fetch(`${API_URL}auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -24,7 +24,10 @@ import {
   PUBKEY_LEN,
   type FileMetadata,
   deriveDeterministicUUID,
-  deriveVaultKey,
+  generateIdentity,
+  deriveWrappingKey,
+  createPrivateKeyBackup,
+  restorePrivateKey,
 } from "@/lib/crypto"
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -534,7 +537,7 @@ describe("base64 helpers", () => {
 
 // ─── Key & Identity Derivation Helpers ───────────────────────────────────────
 
-describe("deriveDeterministicUUID & deriveVaultKey", () => {
+describe("Identity, Argon2id + HKDF & Private Key Backup", () => {
   it("deriveDeterministicUUID produces a valid, deterministic UUID", () => {
     const uuid1 = deriveDeterministicUUID("user@example.com")
     const uuid2 = deriveDeterministicUUID("user@example.com")
@@ -546,9 +549,26 @@ describe("deriveDeterministicUUID & deriveVaultKey", () => {
     expect(uuid1.length).toBe(36)
   })
 
-  it("deriveVaultKey produces a usable AES-256-GCM key", async () => {
-    const vaultKey = await deriveVaultKey("my-secure-password", "some-salt")
-    expect(vaultKey.algorithm.name).toBe("AES-GCM")
-    expect((vaultKey.algorithm as AesKeyAlgorithm).length).toBe(256)
+  it("deriveWrappingKey splits Argon2id output into independent authKey and AES-GCM wrappingKey", async () => {
+    const fastParams = { t: 1, m: 1024, p: 1, dkLen: 32 }
+    const { authKey, wrappingKey } = await deriveWrappingKey("my-secure-password", "some-salt", fastParams)
+    expect(authKey).toMatch(/^[0-9a-f]{64}$/)
+    expect(wrappingKey.algorithm.name).toBe("AES-GCM")
+    expect((wrappingKey.algorithm as AesKeyAlgorithm).length).toBe(256)
+  })
+
+  it("createPrivateKeyBackup & restorePrivateKey roundtrip and fail on wrong password", async () => {
+    const fastParams = { t: 1, m: 1024, p: 1, dkLen: 32 }
+    const { publicKey, privateKey } = await generateIdentity()
+    expect(publicKey.length).toBe(PUBKEY_LEN)
+
+    const { wrappingKey } = await deriveWrappingKey("correct-password", "user-salt", fastParams)
+    const { backup, nonce } = await createPrivateKeyBackup(privateKey, wrappingKey)
+
+    const restored = await restorePrivateKey(backup, nonce, wrappingKey)
+    expect(restored).toEqual(privateKey)
+
+    const { wrappingKey: wrongKey } = await deriveWrappingKey("wrong-password", "user-salt", fastParams)
+    await expect(restorePrivateKey(backup, nonce, wrongKey)).rejects.toThrow()
   })
 })

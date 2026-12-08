@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { Lock, Mail, User, Loader2 } from "lucide-react"
+import { Eye, EyeOff, Lock, Mail, User, Loader2 } from "lucide-react"
 import { openVaultSession } from "@/lib/auth-session"
 import { passwordPolicyError } from "@/lib/password-policy"
 
@@ -20,6 +20,8 @@ export function LoginView({
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [confirmPassword, setConfirmPassword] = useState("")
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -85,7 +87,6 @@ export function LoginView({
         </div>
 
         <div className="rounded-xl border border-outline-variant bg-surface-container-low p-6 sm:p-8 shadow-xl">
-          <p className="mb-4 text-sm text-on-surface-variant">Your password unlocks your files. If you forget it, we cannot recover them. New passwords require 12 characters with uppercase, lowercase, a number, and a symbol.</p>
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             {error && (
               <div className="rounded-md bg-error-container/40 border border-error/50 p-3 text-xs text-on-error-container">
@@ -158,13 +159,16 @@ export function LoginView({
                 <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-on-surface-variant" aria-hidden="true" />
                 <input
                   id="password"
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="h-10 w-full rounded-md border border-outline-variant bg-surface-container pl-9 pr-3 text-sm text-on-surface outline-none placeholder:text-on-surface-variant/60 focus:border-primary focus:ring-1 focus:ring-primary"
+                  className="h-10 w-full rounded-md border border-outline-variant bg-surface-container pl-9 pr-10 text-sm text-on-surface outline-none placeholder:text-on-surface-variant/60 focus:border-primary focus:ring-1 focus:ring-primary"
                   disabled={loading}
                 />
+                <button type="button" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface">
+                  {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+                </button>
               </div>
             </div>
 
@@ -177,13 +181,16 @@ export function LoginView({
                   <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-on-surface-variant" aria-hidden="true" />
                   <input
                     id="confirmPassword"
-                    type="password"
+                    type={showConfirmPassword ? "text" : "password"}
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="h-10 w-full rounded-md border border-outline-variant bg-surface-container pl-9 pr-3 text-sm text-on-surface outline-none placeholder:text-on-surface-variant/60 focus:border-primary focus:ring-1 focus:ring-primary"
+                    className="h-10 w-full rounded-md border border-outline-variant bg-surface-container pl-9 pr-10 text-sm text-on-surface outline-none placeholder:text-on-surface-variant/60 focus:border-primary focus:ring-1 focus:ring-primary"
                     disabled={loading}
                   />
+                  <button type="button" aria-label={showConfirmPassword ? "Hide confirmation password" : "Show confirmation password"} aria-pressed={showConfirmPassword} onClick={() => setShowConfirmPassword(!showConfirmPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface">
+                    {showConfirmPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+                  </button>
                 </div>
               </div>
             )}
@@ -212,6 +219,8 @@ export function LoginView({
               onClick={() => {
                 setIsRegistering(!isRegistering)
                 setError(null)
+                setShowPassword(false)
+                setShowConfirmPassword(false)
               }}
               className="font-body text-body-sm text-secondary hover:underline"
             >

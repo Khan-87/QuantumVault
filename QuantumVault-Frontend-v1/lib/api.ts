@@ -32,6 +32,7 @@ export interface FileRecord {
   fileName?: string;
   fileSize: number;
   originalSize?: number;
+  mimeType?: string;
   encryptedMetadata?: string;
   /** Base64-encoded owner key envelope (kemCT ‖ wrappedDEK) — see crypto.ts. */
   wrappedKey?: string;
@@ -40,6 +41,7 @@ export interface FileRecord {
   iv?: string; // base64-encoded AES-GCM IV (legacy)
   fileStatus: 'pending' | 'uploaded';
   uploadTimestamp: string;
+  modifiedAt?: string;
   lastAccessedAt?: string;
 }
 
@@ -213,7 +215,7 @@ export async function resolveFileRecords(
           record.fileId,
           ownerId
         );
-        return { ...record, fileName: metadata.fileName, originalSize: metadata.originalSize };
+        return { ...record, fileName: metadata.fileName, originalSize: metadata.originalSize, mimeType: metadata.mimeType, modifiedAt: metadata.modifiedAt };
       } catch (error) {
         console.warn(`Could not decrypt metadata for file ${record.fileId}`, error);
         return { ...record, fileName: record.fileName || 'File unavailable' };
@@ -261,6 +263,7 @@ export async function uploadEncryptedFile(
     encryptedMetadata = await encryptMetadata(
       {
         fileName: file.name,
+        modifiedAt: new Date().toISOString(),
         mimeType: file.type || 'application/octet-stream',
         originalSize,
         compressed,
@@ -403,19 +406,21 @@ export async function getDecryptedFileBuffer(
   ownerId: string,
   vaultKey?: CryptoKey,
   encryptedMetadataStr?: string,
-  shareKey?: WrappedKey
+  shareKey?: WrappedKey,
+  folderId?: string
 ): Promise<{ data: Uint8Array; fileName: string; mimeType: string }> {
   // 1. GET /files/{fileId}/download -> pre-signed GET URL + encrypted metadata.
   let downloadUrl = '';
   let metaStr = encryptedMetadataStr;
   let serverWrappedKey: WrappedKey | undefined;
 
-  let res = await fetch(`${API_URL}files/${fileId}/download`, {
+  const folderQuery = folderId ? `?folderId=${encodeURIComponent(folderId)}` : '';
+  let res = await fetch(`${API_URL}files/${encodeURIComponent(fileId)}/download${folderQuery}`, {
     method: 'GET',
     headers: getAuthHeader(token),
   });
 
-  if (!res.ok) {
+  if (!res.ok && !folderId) {
     // Compatibility for older API deployments.
     res = await fetch(`${API_URL}files/download-url`, {
       method: 'POST',
@@ -486,7 +491,8 @@ export async function downloadEncryptedFile(
   kyberPrivateKey: Uint8Array,
   ownerId: string,
   vaultKey?: CryptoKey,
-  encryptedMetadataStr?: string
+  encryptedMetadataStr?: string,
+  folderId?: string
 ): Promise<void> {
   const { data, fileName, mimeType } = await getDecryptedFileBuffer(
     token,
@@ -495,7 +501,9 @@ export async function downloadEncryptedFile(
     kyberPrivateKey,
     ownerId,
     vaultKey,
-    encryptedMetadataStr
+    encryptedMetadataStr,
+    undefined,
+    folderId
   );
 
   const fileBlob = new Blob([data as any], { type: mimeType });
@@ -543,6 +551,7 @@ export async function renameEncryptedFile(token: string, fileId: string, name: s
   try {
     const metadata = await decryptMetadata(record.encryptedMetadata, dek, fileId, ownerId);
     metadata.fileName = name.trim();
+    metadata.modifiedAt = new Date().toISOString();
     const encryptedMetadata = await encryptMetadata(metadata, dek, fileId, ownerId);
     const updated = await fetch(`${API_URL}files/${fileId}/metadata`, {
       method: 'POST', headers: getAuthHeader(token),
@@ -558,13 +567,13 @@ export async function resolveSessionFileRecords(records: FileRecord[], ownerId: 
   const { sessionPrivateKey } = await import('./session-keys');
   return resolveFileRecords(records, sessionPrivateKey(), ownerId);
 }
-export async function downloadSessionFile(token: string, fileId: string, name: string, ownerId: string) {
+export async function downloadSessionFile(token: string, fileId: string, name: string, ownerId: string, folderId?: string) {
   const { sessionPrivateKey } = await import('./session-keys');
-  return downloadEncryptedFile(token, fileId, name, sessionPrivateKey(), ownerId);
+  return downloadEncryptedFile(token, fileId, name, sessionPrivateKey(), ownerId, undefined, undefined, folderId);
 }
-export async function previewSessionFile(token: string, fileId: string, name: string, ownerId: string) {
+export async function previewSessionFile(token: string, fileId: string, name: string, ownerId: string, folderId?: string) {
   const { sessionPrivateKey } = await import('./session-keys');
-  return getDecryptedFileBuffer(token, fileId, name, sessionPrivateKey(), ownerId);
+  return getDecryptedFileBuffer(token, fileId, name, sessionPrivateKey(), ownerId, undefined, undefined, undefined, folderId);
 }
 export async function renameSessionFile(token: string, fileId: string, name: string, ownerId: string) {
   const { sessionPrivateKey } = await import('./session-keys');

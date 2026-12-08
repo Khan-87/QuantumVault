@@ -1,0 +1,47 @@
+import { loadFileFolderMap, loadFolders } from './folder-store'
+import { loadTrash } from './trash-store'
+import { folderShareMembers } from './folder-share-members'
+import { grantFolderFile, grantFolderManifest, listFolderShares, revokeFolderManifest, type FolderShareAccess } from './folder-share-api'
+import { flushVaultState, vaultStateRevision } from './vault-state'
+
+/** Prepare a snapshot only from the organization revision saved by this session. */
+async function snapshot(email: string, folderId: string) {
+  await flushVaultState()
+  const revision = vaultStateRevision()
+  const trashed = new Set(loadTrash(email).map(item => item.id))
+  const map = Object.fromEntries(Object.entries(loadFileFolderMap(email)).filter(([id]) => !trashed.has(id)))
+  return { revision, manifest: folderShareMembers(folderId, loadFolders(email), map) }
+}
+
+async function publish(token: string, email: string, folderId: string, recipient: string, expiresAt?: number, previousWrappedKey?: string) {
+  const { revision, manifest } = await snapshot(email, folderId)
+  const envelope = await grantFolderManifest(token, folderId, recipient, manifest, expiresAt, previousWrappedKey, revision)
+  try {
+    for (const id of manifest.fileIds) await grantFolderFile(token, folderId, id, recipient, envelope)
+  } catch (error) {
+    // A failed new share must not remain partially usable. A synchronization of
+    // an existing share is retained so it can be retried by the next sync.
+    if (!previousWrappedKey) {
+      try { await revokeFolderManifest(token, folderId, recipient, envelope) }
+      catch { throw new Error('Sharing did not finish and cleanup failed. Remove the recipient and retry.') }
+    }
+    throw error
+  }
+}
+
+export async function shareFolder(token: string, email: string, folderId: string, recipient: string, expiresAt?: number) {
+  await publish(token, email, folderId, recipient, expiresAt)
+}
+
+/** Rebuild each current recipient's encrypted view and folder-specific file grants. */
+export async function synchronizeFolderShares(token: string, email: string): Promise<void> {
+  await flushVaultState()
+  const folders = loadFolders(email)
+  for (const folder of folders) {
+    const shares: FolderShareAccess[] = await listFolderShares(token, folder.id)
+    for (const share of shares) {
+      if (share.expiresAt && share.expiresAt <= Date.now()) continue
+      await publish(token, email, folder.id, share.recipient, share.expiresAt, share.wrappedKey)
+    }
+  }
+}

@@ -99,6 +99,53 @@
   --radius: 0.5rem;
 }
 
+html.light {
+  color-scheme: light;
+  --color-background: #f5f8fd;
+  --color-on-background: #172033;
+  --color-surface: #f5f8fd;
+  --color-on-surface: #172033;
+  --color-surface-container-lowest: #ffffff;
+  --color-surface-container-low: #ffffff;
+  --color-surface-container: #f0f5fc;
+  --color-surface-container-high: #e7effb;
+  --color-surface-container-highest: #dce8f9;
+  --color-on-surface-variant: #52627a;
+  --color-primary: #2563eb;
+  --color-on-primary: #ffffff;
+  --color-primary-container: #dbeafe;
+  --color-on-primary-container: #1e40af;
+  --color-secondary: #1d5bc6;
+  --color-on-secondary: #ffffff;
+  --color-secondary-container: #dbeafe;
+  --color-on-secondary-container: #1e3a8a;
+  --color-outline: #7b8ba3;
+  --color-outline-variant: #d5deeb;
+  --color-error: #c62828;
+  --color-on-error: #ffffff;
+  --color-error-container: #fee2e2;
+  --color-on-error-container: #991b1b;
+  --background: #f5f8fd;
+  --foreground: #172033;
+  --card: #ffffff;
+  --card-foreground: #172033;
+  --popover: #ffffff;
+  --popover-foreground: #172033;
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
+  --secondary: #eef4fc;
+  --secondary-foreground: #172033;
+  --muted: #eef4fc;
+  --muted-foreground: #52627a;
+  --accent: #dbeafe;
+  --accent-foreground: #1e3a8a;
+  --destructive: #c62828;
+  --destructive-foreground: #ffffff;
+  --border: #d5deeb;
+  --input: #d5deeb;
+  --ring: #2563eb;
+}
+
 @layer base {
   * {
     border-color: var(--border);
@@ -129,3 +176,22 @@
   -webkit-font-feature-settings: 'liga';
   -webkit-font-smoothing: antialiased;
 }
+
+/* Consistent file and folder action menus. */
+.qv-menu > button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  text-align: left;
+}
+.qv-menu > button .material-symbols-outlined {
+  flex: none;
+  margin: 0;
+  font-size: 18px !important;
+}
+.qv-menu > button.text-error .material-symbols-outlined { color: var(--color-error); }

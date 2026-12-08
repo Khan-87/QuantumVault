@@ -125,6 +125,7 @@ export interface DecryptFileResult {
 }
 
 export interface FileMetadata {
+  modifiedAt?: string
   fileName: string
   mimeType: string
   originalSize: number

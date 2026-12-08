@@ -99,3 +99,9 @@ export async function flushVaultState(): Promise<void> {
   await tail
   if (failure || dirty) throw new Error(failure || 'Vault changes are still saving')
 }
+
+/** Revision of the encrypted snapshot currently loaded by this browser. */
+export function vaultStateRevision(): number {
+  if (!key || !activeEmail || dirty || conflicted || failure) throw new Error('Save folder changes before sharing.')
+  return revision
+}

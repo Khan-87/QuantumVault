@@ -65,6 +65,23 @@ export class BackendStack extends cdk.Stack {
     sharesTable.addGlobalSecondaryIndex({ indexName: 'recipient-index', partitionKey: { name: 'recipient', type: dynamodb.AttributeType.STRING } });
     sharesTable.addGlobalSecondaryIndex({ indexName: 'owner-index', partitionKey: { name: 'ownerEmail', type: dynamodb.AttributeType.STRING } });
 
+    const folderSharesTable = new dynamodb.Table(this, 'QuantumVaultFolderShares', {
+      partitionKey: { name: 'shareId', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'recipient', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+    folderSharesTable.addGlobalSecondaryIndex({ indexName: 'recipient-index', partitionKey: { name: 'recipient', type: dynamodb.AttributeType.STRING } });
+
+    const folderFileKeysTable = new dynamodb.Table(this, 'QuantumVaultFolderFileKeys', {
+      partitionKey: { name: 'fileId', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'grantId', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+
     // ─── 3. Shared Environment Variables ────────────────────────────────────
     // Never ship a hard-coded signing key. CDK generates a random secret and
     // injects it as a CloudFormation dynamic reference at deploy time.
@@ -82,6 +99,8 @@ export class BackendStack extends cdk.Stack {
       USERS_TABLE: usersTable.tableName,
       FILES_TABLE: filesTable.tableName,
       SHARES_TABLE: sharesTable.tableName,
+      FOLDER_SHARES_TABLE: folderSharesTable.tableName,
+      FOLDER_FILE_KEYS_TABLE: folderFileKeysTable.tableName,
       BUCKET_NAME: storageBucket.bucketName,
       JWT_SECRET: jwtSecret.secretValue.unsafeUnwrap(),
     };
@@ -185,6 +204,23 @@ export class BackendStack extends cdk.Stack {
       entry: path.join(__dirname, '../lambdas/sharing.ts'), handler: 'handler',
       runtime: lambda.Runtime.NODEJS_24_X, environment, bundling, depsLockFilePath,
     });
+    const folderSharingLambda = new NodejsFunction(this, 'FolderSharingHandler', {
+      entry: path.join(__dirname, '../lambdas/folder-sharing.ts'), handler: 'handler',
+      runtime: lambda.Runtime.NODEJS_24_X, environment, bundling, depsLockFilePath,
+    });
+    const folderFileAccessLambda = new NodejsFunction(this, 'FolderFileAccessHandler', {
+      entry: path.join(__dirname, '../lambdas/folder-file-access.ts'), handler: 'handler',
+      runtime: lambda.Runtime.NODEJS_24_X, environment, bundling, depsLockFilePath,
+    });
+    folderFileKeysTable.grantReadWriteData(folderFileAccessLambda);
+    folderFileKeysTable.grantReadData(getDownloadUrlLambda);
+    folderSharesTable.grantReadData(folderFileAccessLambda);
+    folderSharesTable.grantReadData(getDownloadUrlLambda);
+    usersTable.grantReadData(getDownloadUrlLambda);
+    filesTable.grantReadData(folderFileAccessLambda);
+    usersTable.grantReadData(folderFileAccessLambda);
+    folderSharesTable.grantReadWriteData(folderSharingLambda);
+    usersTable.grantReadData(folderSharingLambda);
     sharesTable.grantReadWriteData(sharingLambda);
     sharesTable.grantReadData(getDownloadUrlLambda);
     filesTable.grantReadData(sharingLambda);
@@ -227,6 +263,12 @@ export class BackendStack extends cdk.Stack {
     const vaultState = api.root.addResource('vault-state');
     vaultState.addMethod('GET', new apigateway.LambdaIntegration(vaultStateLambda));
     vaultState.addMethod('PUT', new apigateway.LambdaIntegration(vaultStateLambda));
+    const folderShares = api.root.addResource('folder-shares');
+    folderShares.addResource('received').addMethod('GET', new apigateway.LambdaIntegration(folderSharingLambda));
+    const folderShare = folderShares.addResource('{folderId}');
+    for (const method of ['GET', 'POST', 'DELETE']) folderShare.addMethod(method, new apigateway.LambdaIntegration(folderSharingLambda));
+    const folderFile = folderShare.addResource('files').addResource('{fileId}');
+    for (const method of ['POST', 'DELETE']) folderFile.addMethod(method, new apigateway.LambdaIntegration(folderFileAccessLambda));
     const shares = api.root.addResource('shares');
     shares.addResource('recipient').addMethod('GET', new apigateway.LambdaIntegration(sharingLambda));
     shares.addResource('received').addMethod('GET', new apigateway.LambdaIntegration(sharingLambda));

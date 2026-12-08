@@ -1,5 +1,6 @@
 import { APIGatewayProxyHandler } from 'aws-lambda';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { createHash } from 'crypto';
 import { DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb';
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -80,11 +81,22 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     let ownerEmail: string | undefined;
     if (file.ownerID !== ownerIdForEmail(user.email)) {
       const share = await docClient.send(new GetCommand({ TableName: process.env.SHARES_TABLE, Key: { fileId, recipient: user.email.trim().toLowerCase() }, ConsistentRead: true }));
-      if (file.fileStatus !== 'uploaded' || !share.Item || share.Item.permission !== 'view' || (share.Item.expiresAt && share.Item.expiresAt <= Date.now()) || file.ownerID !== ownerIdForEmail(share.Item.ownerEmail || '')) {
-        return { statusCode: 403, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Access denied' }) };
+      const direct = share.Item && share.Item.permission === 'view' && (!share.Item.expiresAt || share.Item.expiresAt > Date.now()) && file.ownerID === ownerIdForEmail(share.Item.ownerEmail || '') ? share.Item : undefined;
+      if (file.fileStatus !== 'uploaded') return { statusCode: 403, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Access denied' }) };
+      if (direct) {
+        wrappedKey = direct.wrappedKey; ownerEmail = direct.ownerEmail;
+      } else {
+        const folderId = event.queryStringParameters?.folderId || '';
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(folderId)) return { statusCode: 403, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Access denied' }) };
+        const recipient = user.email.trim().toLowerCase(), shareId = `${file.ownerID}:${folderId}`, grantId = `${shareId}:${recipient}`;
+        const folderShare = await docClient.send(new GetCommand({ TableName: process.env.FOLDER_SHARES_TABLE, Key: {shareId, recipient}, ConsistentRead: true }));
+        const grant = await docClient.send(new GetCommand({ TableName: process.env.FOLDER_FILE_KEYS_TABLE, Key: {fileId, grantId}, ConsistentRead: true }));
+        const folder = folderShare.Item;
+        if (!folder || !grant.Item || (folder.expiresAt && folder.expiresAt <= Date.now()) || file.ownerID !== ownerIdForEmail(folder.ownerEmail || '') || typeof folder.wrappedKey !== 'string' || grant.Item.shareKeyDigest !== createHash('sha256').update(folder.wrappedKey).digest('hex')) return { statusCode: 403, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Access denied' }) };
+        const owner = await docClient.send(new GetCommand({ TableName: process.env.USERS_TABLE, Key: { email: folder.ownerEmail }, ConsistentRead: true, ProjectionExpression: 'vaultRevision' }));
+        if (!owner.Item || !Number.isSafeInteger(folder.vaultRevision) || (owner.Item.vaultRevision || 0) !== folder.vaultRevision) return { statusCode: 403, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Access denied' }) };
+        wrappedKey = grant.Item.wrappedKey; ownerEmail = folder.ownerEmail;
       }
-      wrappedKey = share.Item.wrappedKey;
-      ownerEmail = share.Item.ownerEmail;
     }
 
     if (!file.s3CiphertextKey) {

@@ -17,7 +17,7 @@ export const metadata: Metadata = {
 }
 
 export const viewport: Viewport = {
-  colorScheme: 'dark',
+  colorScheme: 'dark light',
   themeColor: '#0B0D12',
 }
 
@@ -27,8 +27,9 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en" className="dark" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: `try{if(localStorage.getItem('qv-theme')==='light'){document.documentElement.classList.replace('dark','light')}}catch(e){}` }} />
         <link
           rel="preconnect"
           href="https://fonts.googleapis.com"

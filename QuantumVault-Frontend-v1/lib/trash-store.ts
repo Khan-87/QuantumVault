@@ -6,6 +6,7 @@ export interface TrashItem {
   name: string
   type: FileType
   size: number
+  storageSize?: number
   uploadedAt: string
   deletedAt: string
   originalFolderId?: string | null

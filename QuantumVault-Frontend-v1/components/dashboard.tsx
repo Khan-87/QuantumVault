@@ -37,7 +37,8 @@ function mapRecordToFile(record: FileRecord): VaultFile & { iv: string } {
     id: record.fileId,
     name,
     type: inferType(name),
-    size: record.fileSize,
+    size: record.originalSize ?? record.fileSize,
+    storageSize: record.fileSize,
     uploadedAt: record.uploadTimestamp,
     status: record.fileStatus === "uploaded" ? "synced" : "processing",
     iv: record.iv || "",
@@ -105,7 +106,7 @@ export function Dashboard({
     loadFiles()
   }, [session.token, session.email, ownerId])
 
-  const used = useMemo(() => files.reduce((sum, f) => sum + f.size, 0) + trashItems.reduce((sum, f) => sum + f.size, 0), [files, trashItems])
+  const used = useMemo(() => files.reduce((sum, f) => sum + (f.storageSize ?? f.size), 0) + trashItems.reduce((sum, f) => sum + (f.storageSize ?? f.size), 0), [files, trashItems])
 
   async function handleRefresh() {
     try {
@@ -161,6 +162,7 @@ export function Dashboard({
       name: fileToDelete.name,
       type: fileToDelete.type,
       size: fileToDelete.size,
+      storageSize: fileToDelete.storageSize,
       uploadedAt: fileToDelete.uploadedAt,
       originalFolderId,
       iv: fileToDelete.iv,
@@ -178,6 +180,7 @@ export function Dashboard({
       name: item.name,
       type: item.type,
       size: item.size,
+      storageSize: item.storageSize,
       uploadedAt: item.uploadedAt,
       status: "synced",
       iv: item.iv || "",
@@ -199,6 +202,7 @@ export function Dashboard({
       name: item.name,
       type: item.type,
       size: item.size,
+      storageSize: item.storageSize,
       uploadedAt: item.uploadedAt,
       status: "synced" as const,
       iv: item.iv || "",
@@ -269,9 +273,9 @@ export function Dashboard({
   return (
     <div className="min-h-screen flex bg-surface text-on-surface">
       {(syncError || syncPending) && <div role="status" className="fixed top-3 left-1/2 z-50 -translate-x-1/2 rounded bg-surface-container p-3 border border-outline-variant">
-        {syncError ? `Changes are not saved: ${syncError}` : "Saving folders and trash…"}
+        {syncError ? `Changes are not saved: ${syncError}` : "Saving changes…"}
         {syncError && <button className="ml-3 underline" onClick={() => { void flushVaultState().catch(error => setSyncError(error.message)) }}>Retry</button>}
-        {syncError && <button className="ml-3 underline" onClick={() => { if (window.confirm("Discard unsaved folder and trash changes and sign out? Your stored files will remain.")) onSignOut() }}>Discard unsaved changes and sign out</button>}
+        {syncError && <button className="ml-3 underline" onClick={() => { if (window.confirm("Discard unsaved changes and sign out? Your stored files will remain.")) onSignOut() }}>Discard unsaved changes and sign out</button>}
       </div>}
       {folderDialogOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setFolderDialogOpen(false)}><form role="dialog" aria-modal="true" aria-labelledby="new-folder-title" onSubmit={handleCreateFolder} onClick={event => event.stopPropagation()} className="w-full max-w-sm space-y-4 rounded-xl border border-outline-variant bg-surface-container-low p-6"><h2 id="new-folder-title" className="text-lg font-semibold">New folder</h2><label className="block text-sm">Folder name<input autoFocus required value={folderName} onChange={event => setFolderName(event.target.value)} className="mt-2 w-full rounded-lg border border-outline-variant bg-surface-container px-3 py-2 outline-none focus:border-primary" /></label><div className="flex justify-end gap-3"><button type="button" onClick={() => setFolderDialogOpen(false)} className="rounded-lg px-4 py-2 text-sm">Cancel</button><button className="rounded-lg bg-primary px-4 py-2 text-sm text-white">Create folder</button></div></form></div>}
       {/* Toast Notification */}

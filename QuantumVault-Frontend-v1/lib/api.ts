@@ -23,6 +23,7 @@ export interface FileRecord {
   /** Populated client-side by decrypting `encryptedMetadata`. */
   fileName?: string;
   fileSize: number;
+  originalSize?: number;
   encryptedMetadata?: string;
   /** Base64-encoded owner key envelope (kemCT ‖ wrappedDEK) — see crypto.ts. */
   wrappedKey?: string;
@@ -170,10 +171,10 @@ export async function resolveFileRecords(
           record.fileId,
           ownerId
         );
-        return { ...record, fileName: metadata.fileName };
+        return { ...record, fileName: metadata.fileName, originalSize: metadata.originalSize };
       } catch (error) {
         console.warn(`Could not decrypt metadata for file ${record.fileId}`, error);
-        return { ...record, fileName: record.fileName || 'Encrypted file' };
+        return { ...record, fileName: record.fileName || 'File unavailable' };
       } finally {
         if (dek) zeroFill(dek);
       }

@@ -2,10 +2,10 @@
 import { useState, useEffect } from "react"
 import { type NavView } from "@/components/sidebar"
 
-export function Topbar({ search, onSearch, userEmail, displayName, onOpenSidebar, onNavigate, onSignOut, onNewFolder, onUpload }: {
+export function Topbar({ search, onSearch, userEmail, displayName, onOpenSidebar, onNavigate, onSignOut, onNewFolder, onUpload, onUploadFolder }: {
   search: string; onSearch: (q: string) => void; userEmail: string; displayName: string;
   onOpenSidebar: () => void; onNavigate: (view: NavView) => void; onSignOut: () => void;
-  onNewFolder: () => void; onUpload: () => void
+  onNewFolder: () => void; onUpload: () => void; onUploadFolder: () => void
 }) {
   const [menu, setMenu] = useState<"new" | "account" | null>(null)
   useEffect(() => {
@@ -18,6 +18,7 @@ export function Topbar({ search, onSearch, userEmail, displayName, onOpenSidebar
       <button aria-expanded={menu === "new"} onClick={() => setMenu(menu === "new" ? null : "new")} className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"><span className="material-symbols-outlined text-lg">add</span>New</button>
       {menu === "new" && <><button aria-label="Close menu" className="fixed inset-0 z-30 cursor-default" onClick={() => setMenu(null)} /><div className="absolute left-0 top-full z-40 mt-2 w-44 rounded-lg border border-outline-variant bg-surface-container-high p-1 shadow-xl">
         <button className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setMenu(null); onUpload()}}><span className="material-symbols-outlined text-lg">upload_file</span>Upload files</button>
+        <button className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setMenu(null); onUploadFolder()}}><span className="material-symbols-outlined text-lg">drive_folder_upload</span>Upload folder</button>
         <button className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setMenu(null); onNewFolder()}}><span className="material-symbols-outlined text-lg">create_new_folder</span>New folder</button>
       </div></>}
     </div>

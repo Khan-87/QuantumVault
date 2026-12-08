@@ -55,6 +55,15 @@ export class BackendStack extends cdk.Stack {
       indexName: 'ownerID-index',
       partitionKey: { name: 'ownerID', type: dynamodb.AttributeType.STRING },
     });
+    const sharesTable = new dynamodb.Table(this, 'QuantumVaultShares', {
+      partitionKey: { name: 'fileId', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'recipient', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+    sharesTable.addGlobalSecondaryIndex({ indexName: 'recipient-index', partitionKey: { name: 'recipient', type: dynamodb.AttributeType.STRING } });
+    sharesTable.addGlobalSecondaryIndex({ indexName: 'owner-index', partitionKey: { name: 'ownerEmail', type: dynamodb.AttributeType.STRING } });
 
     // ─── 3. Shared Environment Variables ────────────────────────────────────
     // Never ship a hard-coded signing key. CDK generates a random secret and
@@ -72,6 +81,7 @@ export class BackendStack extends cdk.Stack {
     const environment = {
       USERS_TABLE: usersTable.tableName,
       FILES_TABLE: filesTable.tableName,
+      SHARES_TABLE: sharesTable.tableName,
       BUCKET_NAME: storageBucket.bucketName,
       JWT_SECRET: jwtSecret.secretValue.unsafeUnwrap(),
     };
@@ -171,6 +181,14 @@ export class BackendStack extends cdk.Stack {
       entry: path.join(__dirname, '../lambdas/vault-state.ts'), handler: 'handler',
       runtime: lambda.Runtime.NODEJS_24_X, environment, bundling, depsLockFilePath,
     });
+    const sharingLambda = new NodejsFunction(this, 'SharingHandler', {
+      entry: path.join(__dirname, '../lambdas/sharing.ts'), handler: 'handler',
+      runtime: lambda.Runtime.NODEJS_24_X, environment, bundling, depsLockFilePath,
+    });
+    sharesTable.grantReadWriteData(sharingLambda);
+    sharesTable.grantReadData(getDownloadUrlLambda);
+    filesTable.grantReadData(sharingLambda);
+    usersTable.grantReadData(sharingLambda);
     usersTable.grantReadWriteData(vaultStateLambda);
     usersTable.grantReadWriteData(changePasswordLambda);
     filesTable.grantWriteData(updateMetadataLambda);
@@ -209,6 +227,10 @@ export class BackendStack extends cdk.Stack {
     const vaultState = api.root.addResource('vault-state');
     vaultState.addMethod('GET', new apigateway.LambdaIntegration(vaultStateLambda));
     vaultState.addMethod('PUT', new apigateway.LambdaIntegration(vaultStateLambda));
+    const shares = api.root.addResource('shares');
+    shares.addResource('recipient').addMethod('GET', new apigateway.LambdaIntegration(sharingLambda));
+    shares.addResource('received').addMethod('GET', new apigateway.LambdaIntegration(sharingLambda));
+    shares.addResource('sent').addMethod('GET', new apigateway.LambdaIntegration(sharingLambda));
 
     // /auth routes
     const auth = api.root.addResource('auth');
@@ -224,6 +246,8 @@ export class BackendStack extends cdk.Stack {
     files.addMethod('POST', new apigateway.LambdaIntegration(getUploadUrlLambda));
 
     const fileById = files.addResource('{fileId}');
+    const fileShares = fileById.addResource('shares');
+    for (const method of ['GET', 'POST', 'DELETE']) fileShares.addMethod(method, new apigateway.LambdaIntegration(sharingLambda));
     fileById.addResource('metadata').addMethod('POST', new apigateway.LambdaIntegration(updateMetadataLambda));
     fileById.addMethod('DELETE', new apigateway.LambdaIntegration(deleteFileLambda));
     fileById

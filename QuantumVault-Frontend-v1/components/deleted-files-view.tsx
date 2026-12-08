@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useMemo } from "react"
+import { useState, useMemo, useEffect } from "react"
 import { cn } from "@/lib/utils"
 import { formatBytes } from "@/lib/mock-data"
 import { type TrashItem } from "@/lib/trash-store"
@@ -28,6 +28,7 @@ export function DeletedFilesView({
   const [emptyModalOpen, setEmptyModalOpen] = useState(false)
   const [purgeTarget, setPurgeTarget] = useState<TrashItem | null>(null)
   const [isPurging, setIsPurging] = useState(false)
+  useEffect(() => { const close = (event: KeyboardEvent) => { if (event.key === "Escape" && !isPurging) { setEmptyModalOpen(false); setPurgeTarget(null) } }; window.addEventListener("keydown", close); return () => window.removeEventListener("keydown", close) }, [isPurging])
 
   // Folders map to show original location name
   const folders = useMemo(() => loadFolders(userEmail), [userEmail])
@@ -78,6 +79,7 @@ export function DeletedFilesView({
   }
 
   async function handleBatchPurge() {
+    if (!window.confirm(`Permanently remove ${selectedIds.size} selected files from your vault? Retained backups may remain according to the storage policy.`)) return
     setIsPurging(true)
     for (const id of Array.from(selectedIds)) {
       await onPermanentDelete(id)
@@ -107,7 +109,7 @@ export function DeletedFilesView({
     if (["JPG", "JPEG", "PNG", "WEBP", "GIF"].includes(ext)) {
       return (
         <span className="inline-flex items-center justify-center w-9 h-5 rounded-sm bg-jpg-badge text-on-primary font-mono text-label-sm shrink-0">
-          JPG
+          {ext === "JPEG" ? "JPG" : ext}
         </span>
       )
     }
@@ -121,14 +123,14 @@ export function DeletedFilesView({
     if (["DOC", "DOCX", "TXT", "MD", "RTF"].includes(ext)) {
       return (
         <span className="inline-flex items-center justify-center w-9 h-5 rounded-sm bg-doc-badge text-on-primary font-mono text-label-sm shrink-0">
-          DOC
+          {ext.slice(0, 4)}
         </span>
       )
     }
     if (["ZIP", "RAR", "7Z", "TAR", "GZ"].includes(ext)) {
       return (
         <span className="inline-flex items-center justify-center w-9 h-5 rounded-sm bg-info-badge text-on-primary font-mono text-label-sm shrink-0">
-          ZIP
+          {ext.slice(0, 4)}
         </span>
       )
     }
@@ -161,7 +163,7 @@ export function DeletedFilesView({
               )}
             </div>
             <p className="font-body text-body-sm text-on-surface-variant mt-0.5">
-              Items in trash can be restored to their original location or permanently deleted.
+              Items remain in Trash until you restore or delete them. Automatic 30-day removal is not available yet.
             </p>
           </div>
         </div>

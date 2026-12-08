@@ -5,6 +5,7 @@ web_modules/
 
 # Next.js build outputs
 .next/
+.next-local-preview/
 out/
 
 # CDK build outputs

@@ -206,6 +206,22 @@ describe('GET /files/{fileId}/download', () => {
     );
     expect(response.statusCode).toBe(403);
   });
+
+  it('lets an authorized recipient retrieve only their own wrapped key', async () => {
+    const recipientKey = Buffer.alloc(1128, 2).toString('base64');
+    ddbMock.on(GetCommand).resolvesOnce({ Item: {fileId: FILE_ID, ownerID: ownerIdForEmail(ALICE), fileStatus: 'uploaded', s3CiphertextKey: 'vaults/file.enc', encryptedMetadata: ENCRYPTED_METADATA, wrappedKey: WRAPPED_KEY} }).resolvesOnce({ Item: {ownerEmail: ALICE, recipient: BOB, permission: 'view', wrappedKey: recipientKey} });
+    const response = await run(getDownload, event({pathParameters: {fileId: FILE_ID}}, bobToken));
+    expect(response.statusCode).toBe(200);
+    expect(jsonBody(response)).toMatchObject({wrappedKey: recipientKey, ownerEmail: ALICE});
+    expect(ddbMock.commandCalls(GetCommand)[1].args[0].input.ConsistentRead).toBe(true);
+  });
+
+  it('denies a recipient whose access has expired or been removed', async () => {
+    const file = {fileId: FILE_ID, ownerID: ownerIdForEmail(ALICE), fileStatus: 'uploaded', s3CiphertextKey: 'vaults/file.enc'};
+    ddbMock.on(GetCommand).resolvesOnce({Item: file}).resolvesOnce({Item: {ownerEmail: ALICE, permission: 'view', expiresAt: Date.now() - 1}}).resolvesOnce({Item: file}).resolvesOnce({});
+    expect((await run(getDownload, event({pathParameters: {fileId: FILE_ID}}, bobToken))).statusCode).toBe(403);
+    expect((await run(getDownload, event({pathParameters: {fileId: FILE_ID}}, bobToken))).statusCode).toBe(403);
+  });
 });
 
 describe('GET /files (listFiles)', () => {

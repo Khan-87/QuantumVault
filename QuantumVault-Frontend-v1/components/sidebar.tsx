@@ -3,20 +3,24 @@
 import { cn } from "@/lib/utils"
 import { formatBytes, STORAGE_LIMIT } from "@/lib/mock-data"
 
-export type NavView = "all-files" | "deleted-files" | "profile" | "settings"
+export type NavView = "home" | "all-files" | "recent" | "shared" | "starred" | "deleted-files" | "profile" | "settings"
 
 export function Sidebar({ view, onChange, used, open, onClose }: {
   view: NavView; onChange: (view: NavView) => void; used: number; open: boolean; onClose: () => void
 }) {
   const items: { id: NavView; label: string; icon: string }[] = [
+    { id: "home", label: "Home", icon: "home" },
     { id: "all-files", label: "My files", icon: "folder_open" },
+    { id: "recent", label: "Recent", icon: "schedule" },
+    { id: "shared", label: "Shared", icon: "group" },
+    { id: "starred", label: "Starred", icon: "star" },
     { id: "deleted-files", label: "Trash", icon: "delete" },
     { id: "settings", label: "Settings", icon: "settings" },
   ]
   return <>
     {open && <button aria-label="Close navigation" className="fixed inset-0 z-30 bg-black/60 lg:hidden" onClick={onClose} />}
-    <aside className={cn("fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-outline-variant bg-surface-container-lowest px-4 py-6 transition-transform lg:static lg:translate-x-0", open ? "translate-x-0" : "-translate-x-full")}>
-      <button onClick={() => { onChange("all-files"); onClose() }} className="mb-10 flex items-center gap-3 px-3 text-left font-headline text-lg font-semibold">
+    <aside className={cn("fixed inset-y-0 left-0 z-40 flex w-60 flex-col overflow-y-auto border-r border-outline-variant bg-surface-container-lowest px-4 py-6 transition-transform lg:sticky lg:top-0 lg:h-screen lg:shrink-0 lg:translate-x-0", open ? "translate-x-0" : "-translate-x-full")}>
+      <button onClick={() => { onChange("home"); onClose() }} className="mb-10 flex items-center gap-3 px-3 text-left font-headline text-lg font-semibold">
         <span className="flex size-9 items-center justify-center rounded-xl bg-primary text-white"><span className="material-symbols-outlined">cloud</span></span>
         QuantumVault
       </button>

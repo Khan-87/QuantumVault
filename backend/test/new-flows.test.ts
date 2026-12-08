@@ -6,6 +6,7 @@ import { signJwt, ownerIdForEmail } from '../lambdas/auth-utils';
 import { handler as changePassword } from '../lambdas/change-password';
 import { handler as vaultState } from '../lambdas/vault-state';
 import { handler as register } from '../lambdas/register';
+import { handler as updateMetadata } from '../lambdas/update-metadata';
 import { initializeUsage } from '../lambdas/storage-quota';
 const db = mockClient(DynamoDBDocumentClient);
 const email = 'alice@example.com';
@@ -63,10 +64,9 @@ describe('quota migration', () => {
 
 describe('encrypted filename update', () => {
   it('only replaces metadata when ownership and the previous version match', async () => {
-    const { handler } = await import('../lambdas/update-metadata');
     db.on(UpdateCommand).resolves({});
     const evt = { ...event('POST', { encryptedMetadata: 'x'.repeat(100), previousMetadata: 'old-ciphertext' }), pathParameters: { fileId: 'file-1' } };
-    expect((await call(handler, evt)).statusCode).toBe(200);
+    expect((await call(updateMetadata, evt)).statusCode).toBe(200);
     const input = db.commandCalls(UpdateCommand)[0].args[0].input;
     expect(input.ConditionExpression).toContain('ownerID = :owner');
     expect(input.ExpressionAttributeValues?.[':owner']).toBe(ownerIdForEmail(email));

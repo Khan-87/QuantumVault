@@ -7,6 +7,7 @@ export interface Folder {
   color: FolderColor
   createdAt: string
   updatedAt: string
+  parentId?: string | null
 }
 
 export interface ColorConfig {
@@ -127,7 +128,7 @@ export function saveFileFolderMap(email: string, map: Record<string, string>): v
   }
 }
 
-export function createFolder(email: string, name: string, color: FolderColor): Folder {
+export function createFolder(email: string, name: string, color: FolderColor, parentId: string | null = null): Folder {
   const folders = loadFolders(email)
   const newFolder: Folder = {
     id: crypto.randomUUID(),
@@ -135,6 +136,7 @@ export function createFolder(email: string, name: string, color: FolderColor): F
     color,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
+    parentId,
   }
   folders.push(newFolder)
   saveFolders(email, folders)
@@ -161,7 +163,8 @@ export function changeFolderColor(email: string, folderId: string, newColor: Fol
 
 export function deleteFolder(email: string, folderId: string): Folder[] {
   const folders = loadFolders(email)
-  const updated = folders.filter((f) => f.id !== folderId)
+  const parentId = folders.find(f => f.id === folderId)?.parentId ?? null
+  const updated = folders.filter((f) => f.id !== folderId).map(f => f.parentId === folderId ? { ...f, parentId } : f)
   saveFolders(email, updated)
 
   // Unassign files that were in this folder
@@ -169,7 +172,8 @@ export function deleteFolder(email: string, folderId: string): Folder[] {
   let changed = false
   for (const [fileId, assignedFolderId] of Object.entries(map)) {
     if (assignedFolderId === folderId) {
-      delete map[fileId]
+      if (parentId) map[fileId] = parentId
+      else delete map[fileId]
       changed = true
     }
   }

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 import {
   deriveDeterministicUUID,
   encryptFile,
@@ -7,7 +7,7 @@ import {
   serializeWrappedKey,
   zeroFill,
 } from "@/lib/crypto"
-import { resolveFileRecords, type FileRecord } from "@/lib/api"
+import { resolveFileRecords, uploadEncryptedFile, type FileRecord } from "@/lib/api"
 
 async function encryptedRecord(fileName: string) {
   const ownerId = deriveDeterministicUUID("owner@example.com")
@@ -74,5 +74,17 @@ describe("resolveFileRecords", () => {
 
     const [resolved] = await resolveFileRecords([tampered], privateKey, ownerId)
     expect(resolved.fileName).toBe("File unavailable")
+  })
+})
+
+describe("upload cancellation", () => {
+  it("does not create a server record if cancellation occurs before encryption", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch")
+    const controller = new AbortController()
+    controller.abort()
+    const file = new File(["hello"], "sample.txt", { type: "text/plain" })
+    await expect(uploadEncryptedFile("token", file, new Uint8Array(), "owner", undefined, undefined, controller.signal)).rejects.toMatchObject({ name: "AbortError" })
+    expect(fetchMock).not.toHaveBeenCalled()
+    fetchMock.mockRestore()
   })
 })

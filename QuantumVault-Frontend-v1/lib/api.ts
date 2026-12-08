@@ -7,6 +7,7 @@ import {
   unwrapDek,
   zeroFill,
   serializeWrappedKey,
+  wrapDekForRecipient, base64ToUint8, deriveDeterministicUUID,
   type WrappedKey,
   type Argon2Params,
   MAX_FILE_SIZE,
@@ -14,6 +15,13 @@ import {
 } from './crypto';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
+// The local preview proxies this one storage bucket to avoid browser CORS errors.
+function storageRequestUrl(url: string): string {
+  if (API_URL !== '/api-proxy/') return url;
+  const parsed = new URL(url);
+  if (parsed.protocol !== 'https:' || parsed.hostname !== 'quantumvaultfresh-quantumvaultstoraged4f3428e-opgckhpdtyya.s3.us-east-1.amazonaws.com') return url;
+  return `/storage-proxy${parsed.pathname}${parsed.search}`;
+}
 
 // ─── Type Definitions ────────────────────────────────────────────────────────
 
@@ -33,6 +41,40 @@ export interface FileRecord {
   fileStatus: 'pending' | 'uploaded';
   uploadTimestamp: string;
   lastAccessedAt?: string;
+}
+
+export interface SharedFile extends FileRecord { ownerEmail: string; permission: 'view'; expiresAt?: number }
+export interface ShareAccess { recipient: string; permission: 'view'; expiresAt?: number }
+
+async function shareRequest(token: string, path: string, options: RequestInit = {}) {
+  const response = await fetch(`${API_URL}${path}`, { ...options, headers: { ...getAuthHeader(token), ...options.headers } });
+  if (!response.ok) { let message = 'Sharing is unavailable. Please try again.'; try { message = (await response.json()).error || message; } catch {} throw new Error(message); }
+  return response.json();
+}
+export async function listFileShares(token: string, fileId: string): Promise<ShareAccess[]> {
+  return (await shareRequest(token, `files/${encodeURIComponent(fileId)}/shares`)).shares;
+}
+export async function revokeFileShare(token: string, fileId: string, email: string) {
+  await shareRequest(token, `files/${encodeURIComponent(fileId)}/shares`, { method: 'DELETE', body: JSON.stringify({ email }) });
+}
+export async function shareFileWithUser(token: string, fileId: string, email: string, expiresAt?: number) {
+  const normalized = email.trim().toLowerCase();
+  const recipient = await shareRequest(token, `shares/recipient?email=${encodeURIComponent(normalized)}`);
+  const owned = await shareRequest(token, `files/${encodeURIComponent(fileId)}/download`);
+  const { sessionPrivateKey } = await import('./session-keys');
+  const dek = await unwrapDek(sessionPrivateKey(), deserializeWrappedKey(owned.wrappedKey), fileId);
+  try {
+    const wrappedKey = serializeWrappedKey(await wrapDekForRecipient(dek, base64ToUint8(recipient.publicKey), fileId));
+    await shareRequest(token, `files/${encodeURIComponent(fileId)}/shares`, { method: 'POST', body: JSON.stringify({ email: normalized, permission: 'view', expiresAt, recipientPublicKey: recipient.publicKey, wrappedKey }) });
+  } finally { zeroFill(dek); }
+}
+export async function fetchSharedFiles(token: string): Promise<SharedFile[]> {
+  const records = (await shareRequest(token, 'shares/received')).shares as SharedFile[];
+  const { sessionPrivateKey } = await import('./session-keys');
+  return Promise.all(records.map(async record => (await resolveFileRecords([record], sessionPrivateKey(), deriveDeterministicUUID(record.ownerEmail)))[0] as SharedFile));
+}
+export async function fetchSentShareIds(token: string): Promise<string[]> {
+  return (await shareRequest(token, 'shares/sent')).fileIds;
 }
 
 // ─── Auth Header ─────────────────────────────────────────────────────────────
@@ -192,14 +234,17 @@ export async function uploadEncryptedFile(
   kyberPublicKey: Uint8Array,
   ownerId: string,
   vaultKey?: CryptoKey,
-  onProgress?: ProgressCallback
+  onProgress?: ProgressCallback,
+  signal?: AbortSignal
 ): Promise<FileRecord> {
   const fileId = crypto.randomUUID();
+  const checkCancelled = () => { if (signal?.aborted) throw new DOMException('Upload cancelled', 'AbortError'); };
 
   // 1. Read plaintext and encrypt client-side
   if (onProgress) onProgress(10, 'Compressing');
   if (file.size > MAX_FILE_SIZE) throw new Error('Files must be 200 MB or smaller.');
   const plaintext = await file.arrayBuffer();
+  checkCancelled();
 
   if (onProgress) onProgress(25, 'Encrypting');
   const { blob, wrappedKey, dek, compressed, originalSize } = await encryptFile(
@@ -227,6 +272,7 @@ export async function uploadEncryptedFile(
   } finally {
     zeroFill(dek);
   }
+  checkCancelled();
 
   // 3. Create the v2 file record and request a pre-signed S3 PUT URL.
   if (onProgress) onProgress(40, 'Uploading');
@@ -259,10 +305,11 @@ export async function uploadEncryptedFile(
   if (!uploadUrl) throw new Error('Server did not return an upload URL');
 
   try {
+  checkCancelled();
   // 4. PUT the blob to S3 (Content-Type: application/octet-stream)
   await new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('PUT', uploadUrl, true);
+    xhr.open('PUT', storageRequestUrl(uploadUrl), true);
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
 
     if (onProgress) {
@@ -276,6 +323,8 @@ export async function uploadEncryptedFile(
 
     xhr.onload = () => (xhr.status === 200 ? resolve() : reject(new Error(`S3 upload failed: ${xhr.status}`)));
     xhr.onerror = () => reject(new Error('S3 upload error'));
+    xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
+    signal?.addEventListener('abort', () => xhr.abort(), { once: true });
     xhr.send(blob);
   });
 
@@ -283,6 +332,11 @@ export async function uploadEncryptedFile(
     // Best-effort cleanup applies only before confirmation was attempted.
     try { await deleteFile(token, fileId); } catch { /* leave pending for retry */ }
     throw error;
+  }
+
+  if (signal?.aborted) {
+    try { await deleteFile(token, fileId); } catch { /* leave pending for retry */ }
+    throw new DOMException('Upload cancelled', 'AbortError');
   }
 
   // 5. POST /files/{fileId}/confirm. An ambiguous response must not delete
@@ -391,7 +445,7 @@ export async function getDecryptedFileBuffer(
   }
 
   // 2. Fetch the encrypted blob from S3.
-  const blobRes = await fetch(downloadUrl);
+  const blobRes = await fetch(storageRequestUrl(downloadUrl));
   if (!blobRes.ok) throw new Error('Failed to download encrypted file from S3');
   const blob = new Uint8Array(await blobRes.arrayBuffer());
 
@@ -507,6 +561,10 @@ export async function resolveSessionFileRecords(records: FileRecord[], ownerId: 
 export async function downloadSessionFile(token: string, fileId: string, name: string, ownerId: string) {
   const { sessionPrivateKey } = await import('./session-keys');
   return downloadEncryptedFile(token, fileId, name, sessionPrivateKey(), ownerId);
+}
+export async function previewSessionFile(token: string, fileId: string, name: string, ownerId: string) {
+  const { sessionPrivateKey } = await import('./session-keys');
+  return getDecryptedFileBuffer(token, fileId, name, sessionPrivateKey(), ownerId);
 }
 export async function renameSessionFile(token: string, fileId: string, name: string, ownerId: string) {
   const { sessionPrivateKey } = await import('./session-keys');

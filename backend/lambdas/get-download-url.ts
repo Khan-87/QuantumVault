@@ -76,12 +76,15 @@ export const handler: APIGatewayProxyHandler = async (event) => {
       };
     }
 
+    let wrappedKey = file.wrappedKey;
+    let ownerEmail: string | undefined;
     if (file.ownerID !== ownerIdForEmail(user.email)) {
-      return {
-        statusCode: 403,
-        headers: CORS_HEADERS,
-        body: JSON.stringify({ error: 'Access denied' }),
-      };
+      const share = await docClient.send(new GetCommand({ TableName: process.env.SHARES_TABLE, Key: { fileId, recipient: user.email.trim().toLowerCase() }, ConsistentRead: true }));
+      if (file.fileStatus !== 'uploaded' || !share.Item || share.Item.permission !== 'view' || (share.Item.expiresAt && share.Item.expiresAt <= Date.now()) || file.ownerID !== ownerIdForEmail(share.Item.ownerEmail || '')) {
+        return { statusCode: 403, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Access denied' }) };
+      }
+      wrappedKey = share.Item.wrappedKey;
+      ownerEmail = share.Item.ownerEmail;
     }
 
     if (!file.s3CiphertextKey) {
@@ -95,7 +98,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     const downloadUrl = await getSignedUrl(
       s3Client,
       new GetObjectCommand({ Bucket: BUCKET_NAME, Key: file.s3CiphertextKey }),
-      { expiresIn: 900 }
+      { expiresIn: ownerEmail ? 60 : 900 }
     );
 
     return {
@@ -106,7 +109,8 @@ export const handler: APIGatewayProxyHandler = async (event) => {
         downloadUrl,
         fileSize: file.fileSize,
         encryptedMetadata: file.encryptedMetadata,
-        wrappedKey: file.wrappedKey,
+        wrappedKey,
+        ownerEmail,
       }),
     };
   } catch (error: any) {

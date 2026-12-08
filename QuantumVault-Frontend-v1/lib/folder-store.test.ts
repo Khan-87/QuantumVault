@@ -46,6 +46,16 @@ describe("folder-store", () => {
     expect(all[0].name).toBe("Research")
   })
 
+  it("keeps nested folders and their files accessible when a parent is removed", () => {
+    const root = createFolder(testEmail, "Projects", "cyan")
+    const parent = createFolder(testEmail, "2026", "cyan", root.id)
+    const child = createFolder(testEmail, "Reports", "cyan", parent.id)
+    assignFileToFolder(testEmail, "file-1", parent.id)
+    deleteFolder(testEmail, parent.id)
+    expect(loadFolders(testEmail).find(folder => folder.id === child.id)?.parentId).toBe(root.id)
+    expect(loadFileFolderMap(testEmail)["file-1"]).toBe(root.id)
+  })
+
   it("supports all 5 color options", () => {
     expect(Object.keys(FOLDER_COLORS)).toEqual(["emerald", "cyan", "violet", "amber", "rose"])
     const f1 = createFolder(testEmail, "F1", "emerald")

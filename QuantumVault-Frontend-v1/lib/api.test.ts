@@ -58,6 +58,8 @@ describe("resolveFileRecords", () => {
     const [resolved] = await resolveFileRecords([record], privateKey, ownerId)
 
     expect(resolved.fileName).toBe("thesis-notes.pdf")
+    expect(resolved.originalSize).toBe(new TextEncoder().encode("hello from the vault").length)
+    expect(resolved.fileSize).toBeGreaterThan(resolved.originalSize!)
     expect(resolved.encryptedMetadata).toBe(record.encryptedMetadata)
   })
 
@@ -71,6 +73,6 @@ describe("resolveFileRecords", () => {
     }
 
     const [resolved] = await resolveFileRecords([tampered], privateKey, ownerId)
-    expect(resolved.fileName).toBe("Encrypted file")
+    expect(resolved.fileName).toBe("File unavailable")
   })
 })

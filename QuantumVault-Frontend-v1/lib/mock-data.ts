@@ -7,6 +7,7 @@ export interface VaultFile {
   name: string
   type: FileType
   size: number // bytes
+  storageSize?: number
   uploadedAt: string // ISO date
   status: FileStatus
 }

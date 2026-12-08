@@ -4,7 +4,7 @@ import './globals.css'
 
 export const metadata: Metadata = {
   title: 'QuantumVault — All Files',
-  description: 'Quantum-safe, zero-knowledge cloud storage with client-side ML-KEM-768 encryption.',
+  description: 'A simple place to store and organize your files.',
   icons: {
     icon: [
       {

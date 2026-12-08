@@ -1,10 +1,10 @@
 "use client"
 
+import { loadProfile, saveProfile } from "@/lib/profile"
 import { flushVaultState } from "@/lib/vault-state"
 import { useMemo, useState, useEffect, useRef } from "react"
 import { Sidebar, type NavView } from "@/components/sidebar"
 import { Topbar } from "@/components/topbar"
-import { QuickActions } from "@/components/quick-actions"
 import { UploadArea } from "@/components/upload-area"
 import { FileTable } from "@/components/file-table"
 import { AccountSettings } from "@/components/account-settings"
@@ -18,7 +18,6 @@ import {
   loadTrash,
   addToTrash,
   removeFromTrash,
-  emptyTrash,
   type TrashItem,
 } from "@/lib/trash-store"
 
@@ -33,7 +32,7 @@ function inferType(name: string): FileType {
 }
 
 function mapRecordToFile(record: FileRecord): VaultFile & { iv: string } {
-  const name = record.fileName || "Encrypted file"
+  const name = record.fileName || "File unavailable"
   return {
     id: record.fileId,
     name,
@@ -68,7 +67,10 @@ export function Dashboard({
     try { await flushVaultState(); onSignOut() }
     catch (error) { setSyncError(error instanceof Error ? error.message : "Could not save changes") }
   }
+  const [profile, setProfile] = useState(() => loadProfile(session.email))
   const [view, setView] = useState<NavView>("all-files")
+  const [folderDialogOpen, setFolderDialogOpen] = useState(false)
+  const [folderName, setFolderName] = useState("")
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [files, setFiles] = useState<(VaultFile & { iv: string })[]>([])
   const [trashItems, setTrashItems] = useState<TrashItem[]>([])
@@ -80,15 +82,6 @@ export function Dashboard({
 
   const ownerId = useMemo(() => deriveDeterministicUUID(session.email), [session.email])
 
-  const user = useMemo(
-    () => ({
-      name: session.email.split("@")[0].replace(/[._-]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
-      email: session.email,
-      plan: "Personal vault",
-      memberSince: new Date().toLocaleDateString("en-US"),
-    }),
-    [session.email]
-  )
 
   // Fetch files from DynamoDB and load local trash on mount
   useEffect(() => {
@@ -112,7 +105,7 @@ export function Dashboard({
     loadFiles()
   }, [session.token, session.email, ownerId])
 
-  const used = useMemo(() => files.reduce((sum, f) => sum + f.size, 0), [files])
+  const used = useMemo(() => files.reduce((sum, f) => sum + f.size, 0) + trashItems.reduce((sum, f) => sum + f.size, 0), [files, trashItems])
 
   async function handleRefresh() {
     try {
@@ -131,17 +124,17 @@ export function Dashboard({
     if (!file) return
 
     try {
-      showToast(`Decrypting "${file.name}" with ML-KEM-768 key...`)
+      showToast(`Preparing "${file.name}" for download…`)
       await downloadSessionFile(
         session.token,
         file.id,
         file.name,
         ownerId
       )
-      showToast(`"${file.name}" decrypted and downloaded.`)
+      showToast(`"${file.name}" downloaded.`)
     } catch (error) {
       console.error("Download failed:", error)
-      showToast("Failed to download and decrypt file.")
+      showToast("Could not download file. Please try again.")
     }
   }
 
@@ -232,7 +225,7 @@ export function Dashboard({
       showToast("File removed from your vault. Retained backups follow the storage retention policy.")
     } catch (error) {
       console.error("Permanent delete failed:", error)
-      showToast("Failed to delete file from AWS storage.")
+      showToast("Could not delete file. Please try again.")
     }
   }
 
@@ -263,13 +256,14 @@ export function Dashboard({
     fileInputRef.current?.click()
   }
 
-  function handleCreateFolderPrompt() {
-    const name = window.prompt("Enter new folder name:")
-    if (name && name.trim()) {
-      createFolder(session.email, name.trim(), "cyan")
-      showToast(`Created folder "${name.trim()}"`)
-      handleRefresh()
-    }
+  function handleCreateFolderPrompt() { setFolderDialogOpen(true) }
+  function handleCreateFolder(event: React.FormEvent) {
+    event.preventDefault()
+    if (!folderName.trim()) return
+    createFolder(session.email, folderName.trim(), "cyan")
+    setFolderDialogOpen(false); setFolderName("")
+    void handleRefresh()
+    showToast("Folder created.")
   }
 
   return (
@@ -279,6 +273,7 @@ export function Dashboard({
         {syncError && <button className="ml-3 underline" onClick={() => { void flushVaultState().catch(error => setSyncError(error.message)) }}>Retry</button>}
         {syncError && <button className="ml-3 underline" onClick={() => { if (window.confirm("Discard unsaved folder and trash changes and sign out? Your stored files will remain.")) onSignOut() }}>Discard unsaved changes and sign out</button>}
       </div>}
+      {folderDialogOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setFolderDialogOpen(false)}><form role="dialog" aria-modal="true" aria-labelledby="new-folder-title" onSubmit={handleCreateFolder} onClick={event => event.stopPropagation()} className="w-full max-w-sm space-y-4 rounded-xl border border-outline-variant bg-surface-container-low p-6"><h2 id="new-folder-title" className="text-lg font-semibold">New folder</h2><label className="block text-sm">Folder name<input autoFocus required value={folderName} onChange={event => setFolderName(event.target.value)} className="mt-2 w-full rounded-lg border border-outline-variant bg-surface-container px-3 py-2 outline-none focus:border-primary" /></label><div className="flex justify-end gap-3"><button type="button" onClick={() => setFolderDialogOpen(false)} className="rounded-lg px-4 py-2 text-sm">Cancel</button><button className="rounded-lg bg-primary px-4 py-2 text-sm text-white">Create folder</button></div></form></div>}
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed bottom-5 right-5 z-50 rounded-lg border border-primary/50 bg-primary-container/90 backdrop-blur-md px-4 py-2.5 text-on-primary-container font-label text-label-md shadow-xl animate-in fade-in slide-in-from-bottom-2">
@@ -291,32 +286,20 @@ export function Dashboard({
         view={view}
         onChange={setView}
         used={used}
-        onSignOut={signOutSafely}
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
-        onUpgradeStorage={() => showToast("Storage upgrades are not available yet.")}
       />
 
       {/* Main Workspace Area */}
       <div className="flex-1 min-w-0 flex flex-col bg-surface">
-        <Topbar
-          search={search}
-          onSearch={setSearch}
-          userEmail={session.email}
-          onOpenSidebar={() => setSidebarOpen(true)}
-          onInviteMembers={() => showToast("Invitations are not available yet.")}
-        />
+        <Topbar search={search} onSearch={setSearch} userEmail={session.email}
+          displayName={[profile.firstName, profile.lastName].filter(Boolean).join(" ")}
+          onOpenSidebar={() => setSidebarOpen(true)} onNavigate={setView} onSignOut={signOutSafely}
+          onUpload={handleTriggerUpload} onNewFolder={handleCreateFolderPrompt} />
 
-        <main className="flex-1 px-4 lg:px-6 py-6 flex flex-col gap-6 max-w-7xl w-full">
+        <main className="flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 py-6 lg:px-8">
           {view === "all-files" ? (
             <>
-              {/* Quick Action Tiles */}
-              <QuickActions
-                onTriggerUpload={handleTriggerUpload}
-                onCreateFolder={handleCreateFolderPrompt}
-                onActionNotice={showToast}
-              />
-
               {/* Drag and Drop Upload Zone */}
               <UploadArea
                 onUpload={handleRefresh}
@@ -354,94 +337,10 @@ export function Dashboard({
               onRestoreBatch={handleRestoreBatch}
               onEmptyTrash={handleEmptyTrash}
             />
-          ) : view === "dashboard" ? (
-            <div className="rounded-xl border border-outline-variant bg-surface-container-low p-8 flex flex-col gap-4">
-              <div className="flex items-center gap-3">
-                <span className="material-symbols-outlined text-secondary" style={{ fontSize: "28px" }}>
-                  grid_view
-                </span>
-                <h1 className="font-headline text-headline-lg font-semibold">Dashboard Overview</h1>
-              </div>
-              <p className="font-body text-body-md text-on-surface-variant">
-                Quantum security telemetry and storage distribution.
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-2">
-                <div className="rounded-lg border border-outline-variant/60 bg-surface-container p-4 flex flex-col gap-1">
-                  <span className="font-label text-label-sm text-on-surface-variant">Active Files</span>
-                  <span className="font-headline text-headline-md font-semibold text-on-surface">{files.length}</span>
-                </div>
-                <div className="rounded-lg border border-outline-variant/60 bg-surface-container p-4 flex flex-col gap-1">
-                  <span className="font-label text-label-sm text-on-surface-variant">Files in Trash</span>
-                  <span className="font-headline text-headline-md font-semibold text-secondary">{trashItems.length}</span>
-                </div>
-                <div className="rounded-lg border border-outline-variant/60 bg-surface-container p-4 flex flex-col gap-1">
-                  <span className="font-label text-label-sm text-on-surface-variant">Security Protocol</span>
-                  <span className="font-headline text-headline-md font-semibold text-on-surface">ML-KEM-768</span>
-                </div>
-              </div>
-            </div>
-          ) : view === "signatures" ? (
-            <div className="rounded-xl border border-outline-variant bg-surface-container-low p-8 flex flex-col gap-4">
-              <div className="flex items-center gap-3">
-                <span className="material-symbols-outlined text-secondary" style={{ fontSize: "28px" }}>
-                  draw
-                </span>
-                <h1 className="font-headline text-headline-lg font-semibold">Signatures & Approvals</h1>
-              </div>
-              <p className="font-body text-body-md text-on-surface-variant">
-                Quantum-signed documents and tamper-evident digital signature workflows.
-              </p>
-              <div className="rounded-lg border border-outline-variant/60 bg-surface-container p-6 text-center text-on-surface-variant">
-                No pending signature requests. Upload a document or PDF above to request a quantum signature.
-              </div>
-            </div>
-          ) : view === "send-and-track" ? (
-            <div className="rounded-xl border border-outline-variant bg-surface-container-low p-8 flex flex-col gap-4">
-              <div className="flex items-center gap-3">
-                <span className="material-symbols-outlined text-secondary" style={{ fontSize: "28px" }}>
-                  bar_chart
-                </span>
-                <h1 className="font-headline text-headline-lg font-semibold">Send and Track</h1>
-              </div>
-              <p className="font-body text-body-md text-on-surface-variant">
-                Real-time tracking for encrypted file shares, download receipts, and recipient audit logs.
-              </p>
-              <div className="rounded-lg border border-outline-variant/60 bg-surface-container p-6 text-center text-on-surface-variant">
-                No active tracking links yet.
-              </div>
-            </div>
-          ) : view === "shared" ? (
-            <div className="rounded-xl border border-outline-variant bg-surface-container-low p-8 flex flex-col gap-4">
-              <div className="flex items-center gap-3">
-                <span className="material-symbols-outlined text-secondary" style={{ fontSize: "28px" }}>
-                  group
-                </span>
-                <h1 className="font-headline text-headline-lg font-semibold">Shared with Me</h1>
-              </div>
-              <p className="font-body text-body-md text-on-surface-variant">
-                Vault files shared securely with your ML-KEM-768 public key.
-              </p>
-              <div className="rounded-lg border border-outline-variant/60 bg-surface-container p-6 text-center text-on-surface-variant">
-                No files have been shared with your vault yet.
-              </div>
-            </div>
-          ) : view === "file-requests" ? (
-            <div className="rounded-xl border border-outline-variant bg-surface-container-low p-8 flex flex-col gap-4">
-              <div className="flex items-center gap-3">
-                <span className="material-symbols-outlined text-secondary" style={{ fontSize: "28px" }}>
-                  upload_file
-                </span>
-                <h1 className="font-headline text-headline-lg font-semibold">File Requests</h1>
-              </div>
-              <p className="font-body text-body-md text-on-surface-variant">
-                Collect encrypted files securely from external clients or team members.
-              </p>
-              <div className="rounded-lg border border-outline-variant/60 bg-surface-container p-6 text-center text-on-surface-variant">
-                No active file requests.
-              </div>
-            </div>
           ) : (
-            <AccountSettings user={user} token={session.token} onPasswordChanged={signOutSafely} />
+            <AccountSettings key={view} view={view} email={session.email} profile={profile} token={session.token}
+              onSaveProfile={async value => { await saveProfile(session.email, value); setProfile(value) }}
+              onPasswordChanged={signOutSafely} />
           )}
         </main>
       </div>

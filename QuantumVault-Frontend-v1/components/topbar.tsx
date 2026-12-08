@@ -1,193 +1,29 @@
 "use client"
+import { useState, useEffect } from "react"
+import { type NavView } from "@/components/sidebar"
 
-import { useState } from "react"
-
-interface TopbarProps {
-  search: string
-  onSearch: (q: string) => void
-  userEmail: string
-  onOpenSidebar: () => void
-  onInviteMembers?: () => void
-}
-
-export function Topbar({
-  search,
-  onSearch,
-  userEmail,
-  onOpenSidebar,
-  onInviteMembers,
-}: TopbarProps) {
-  const [inviteModalOpen, setInviteModalOpen] = useState(false)
-  const [inviteEmail, setInviteEmail] = useState("")
-  const [inviteSent, setInviteSent] = useState(false)
-
-  // Derive friendly display name from email (e.g. "alex" -> "Alex")
-  const displayName = userEmail
-    ? userEmail.split("@")[0].replace(/[._-]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
-    : "Member"
-
-  const userInitial = displayName.charAt(0).toUpperCase()
-
-  function handleInvite(e: React.FormEvent) {
-    e.preventDefault()
-    if (!inviteEmail) return
-    setInviteSent(true)
-    setTimeout(() => {
-      setInviteSent(false)
-      setInviteEmail("")
-      setInviteModalOpen(false)
-    }, 1500)
-  }
-
-  return (
-    <>
-      <header className="sticky top-0 z-20 bg-surface/95 backdrop-blur-md border-b border-outline-variant px-4 lg:px-6 py-3 flex items-center justify-between gap-4">
-        {/* Mobile menu trigger */}
-        <button
-          type="button"
-          onClick={onOpenSidebar}
-          aria-label="Open sidebar"
-          className="inline-flex items-center justify-center w-9 h-9 rounded border border-outline-variant bg-surface-container-low text-on-surface-variant hover:text-on-surface lg:hidden"
-        >
-          <span className="material-symbols-outlined" style={{ fontSize: "20px" }}>
-            menu
-          </span>
-        </button>
-
-        {/* Search Bar */}
-        <form
-          role="search"
-          className="relative flex items-center w-full max-w-2xl"
-          onSubmit={(e) => e.preventDefault()}
-        >
-          <span
-            className="material-symbols-outlined absolute left-3.5 text-on-surface-variant pointer-events-none"
-            style={{ fontSize: "18px" }}
-            aria-hidden="true"
-          >
-            search
-          </span>
-          <input
-            id="file-search-input"
-            type="search"
-            aria-label="Search files and folders"
-            placeholder="Search files and folders..."
-            value={search}
-            onChange={(e) => onSearch(e.target.value)}
-            className="w-full pl-10 pr-10 py-2 rounded border border-outline-variant bg-surface-container-low text-on-surface placeholder:text-on-surface-variant font-body text-body-md focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors duration-150"
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => onSearch("")}
-              className="absolute right-3 text-on-surface-variant hover:text-on-surface"
-              aria-label="Clear search"
-            >
-              <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>
-                close
-              </span>
-            </button>
-          )}
-        </form>
-
-        {/* Right Header Controls */}
-        <div className="flex items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              if (onInviteMembers) onInviteMembers()
-              else setInviteModalOpen(true)
-            }}
-            className="hidden sm:inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded border border-outline-variant bg-surface-container-low text-on-surface font-label text-label-md hover:bg-surface-container-high hover:border-secondary/60 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
-          >
-            <span
-              className="material-symbols-outlined text-secondary"
-              style={{ fontSize: "18px" }}
-              aria-hidden="true"
-            >
-              person_add
-            </span>
-            <span>Invite Members</span>
-          </button>
-
-          <div className="flex items-center gap-2.5 pl-1 sm:pl-2">
-            <div className="w-9 h-9 rounded-full bg-primary-container border border-primary/40 flex items-center justify-center text-secondary font-headline text-title-sm font-semibold select-none">
-              {userInitial}
-            </div>
-            <div className="hidden md:flex flex-col leading-tight">
-              <span className="font-title text-title-sm text-on-surface font-medium truncate max-w-[120px]">
-                {displayName}
-              </span>
-              <span className="font-body text-body-sm text-on-surface-variant">Admin</span>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      {/* Invite Members Dialog */}
-      {inviteModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4"
-          onClick={() => setInviteModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-md rounded-xl border border-outline-variant bg-surface-container-low p-6 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-secondary" style={{ fontSize: "22px" }}>
-                  person_add
-                </span>
-                <h3 className="font-headline text-headline-md text-on-surface font-semibold">
-                  Invite Members
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setInviteModalOpen(false)}
-                className="text-on-surface-variant hover:text-on-surface"
-              >
-                <span className="material-symbols-outlined">close</span>
-              </button>
-            </div>
-            <p className="font-body text-body-sm text-on-surface-variant mb-4">
-              Share quantum-safe access with your team members by inviting their email address.
-            </p>
-            {inviteSent ? (
-              <div className="rounded-lg bg-primary-container/60 border border-primary/40 p-4 text-center text-on-primary-container font-label text-label-md">
-                Invitation sent successfully!
-              </div>
-            ) : (
-              <form onSubmit={handleInvite} className="flex flex-col gap-4">
-                <input
-                  type="email"
-                  placeholder="collaborator@example.com"
-                  required
-                  value={inviteEmail}
-                  onChange={(e) => setInviteEmail(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded border border-outline-variant bg-surface-container text-on-surface placeholder:text-on-surface-variant text-body-md focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
-                />
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setInviteModalOpen(false)}
-                    className="px-4 py-2 rounded text-on-surface-variant hover:text-on-surface font-label text-label-md"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 rounded bg-primary hover:bg-secondary text-on-primary hover:text-on-secondary font-label text-label-md font-medium transition-colors"
-                  >
-                    Send Invite
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
-    </>
-  )
+export function Topbar({ search, onSearch, userEmail, displayName, onOpenSidebar, onNavigate, onSignOut, onNewFolder, onUpload }: {
+  search: string; onSearch: (q: string) => void; userEmail: string; displayName: string;
+  onOpenSidebar: () => void; onNavigate: (view: NavView) => void; onSignOut: () => void;
+  onNewFolder: () => void; onUpload: () => void
+}) {
+  const [menu, setMenu] = useState<"new" | "account" | null>(null)
+  useEffect(() => {
+    const close = (e: KeyboardEvent) => { if (e.key === "Escape") setMenu(null) }
+    window.addEventListener("keydown", close); return () => window.removeEventListener("keydown", close)
+  }, [])
+  return <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-outline-variant bg-surface/95 px-4 py-3 backdrop-blur-md lg:px-7">
+    <button aria-label="Open navigation" onClick={onOpenSidebar} className="rounded-lg p-2 text-on-surface-variant hover:bg-surface-container lg:hidden"><span className="material-symbols-outlined">menu</span></button>
+    <div className="relative shrink-0">
+      <button aria-expanded={menu === "new"} onClick={() => setMenu(menu === "new" ? null : "new")} className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"><span className="material-symbols-outlined text-lg">add</span>New</button>
+      {menu === "new" && <><button aria-label="Close menu" className="fixed inset-0 z-30 cursor-default" onClick={() => setMenu(null)} /><div className="absolute left-0 top-full z-40 mt-2 w-44 rounded-lg border border-outline-variant bg-surface-container-high p-1 shadow-xl">
+        <button className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setMenu(null); onUpload()}}><span className="material-symbols-outlined text-lg">upload_file</span>Upload files</button>
+        <button className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setMenu(null); onNewFolder()}}><span className="material-symbols-outlined text-lg">create_new_folder</span>New folder</button>
+      </div></>}
+    </div>
+    <div role="search" className="relative mx-auto w-full max-w-xl"><span className="material-symbols-outlined pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant">search</span><input aria-label="Search files and folders" type="search" value={search} onChange={e => onSearch(e.target.value)} placeholder="Search files and folders" className="w-full rounded-lg border border-outline-variant bg-surface-container-low py-2 pl-10 pr-3 text-sm outline-none focus:border-primary" /></div>
+    <div className="relative shrink-0"><button aria-label="Account menu" aria-expanded={menu === "account"} onClick={() => setMenu(menu === "account" ? null : "account")} className="flex size-10 items-center justify-center rounded-full bg-primary-container font-semibold text-secondary hover:ring-2 hover:ring-primary">{(displayName || userEmail).charAt(0).toUpperCase()}</button>
+      {menu === "account" && <><button aria-label="Close menu" className="fixed inset-0 z-30 cursor-default" onClick={() => setMenu(null)} /><div className="absolute right-0 top-full z-40 mt-2 w-64 rounded-xl border border-outline-variant bg-surface-container-high p-2 shadow-xl"><div className="border-b border-outline-variant px-3 py-2"><p className="truncate text-sm font-medium">{displayName || "Your account"}</p><p className="truncate text-xs text-on-surface-variant">{userEmail}</p></div>{([{label:"Profile",view:"profile"},{label:"Settings",view:"settings"}] as const).map(item => <button key={item.view} className="mt-1 w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => { setMenu(null); onNavigate(item.view) }}>{item.label}</button>)}<button className="w-full rounded-lg px-3 py-2 text-left text-sm text-error hover:bg-surface-container" onClick={() => {setMenu(null); onSignOut()}}>Sign out</button></div></>}
+    </div>
+  </header>
 }

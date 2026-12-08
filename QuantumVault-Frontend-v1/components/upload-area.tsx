@@ -1,152 +1,43 @@
 "use client"
-
 import { useState, useRef } from "react"
 import { cn } from "@/lib/utils"
 
-interface UploadAreaProps {
-  onUpload: () => void
-  uploadFile: (file: File, onProgress: (pct: number) => void) => Promise<unknown>
-  fileInputRef?: React.RefObject<HTMLInputElement | null>
-}
-
-interface UploadTask {
-  name: string
-  progress: number
-  status: "encrypting" | "uploading" | "done" | "error"
-}
-
-export function UploadArea({ onUpload, uploadFile, fileInputRef }: UploadAreaProps) {
+type Task = { id: string; file: File; progress: number; status: "preparing" | "uploading" | "done" | "error"; error?: string }
+export function UploadArea({ onUpload, uploadFile, fileInputRef }: {
+  onUpload: () => void; uploadFile: (file: File, onProgress: (pct: number) => void) => Promise<unknown>; fileInputRef?: React.RefObject<HTMLInputElement | null>
+}) {
   const [dragging, setDragging] = useState(false)
-  const [tasks, setTasks] = useState<UploadTask[]>([])
-  const internalInputRef = useRef<HTMLInputElement>(null)
-  const actualInputRef = fileInputRef || internalInputRef
-
-  async function handleFiles(fileList: FileList | null) {
-    if (!fileList || fileList.length === 0) return
-    const files = Array.from(fileList)
-
-    const initialTasks: UploadTask[] = files.map((f) => ({
-      name: f.name,
-      progress: 0,
-      status: "encrypting",
-    }))
-    setTasks(initialTasks)
-
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i]
-      try {
-        setTasks((prev) =>
-          prev.map((t, idx) => (idx === i ? { ...t, status: "encrypting", progress: 20 } : t))
-        )
-
-        await uploadFile(file, (pct) => {
-          setTasks((prev) =>
-            prev.map((t, idx) =>
-              idx === i ? { ...t, status: "uploading", progress: Math.max(20, pct) } : t
-            )
-          )
-        })
-
-        setTasks((prev) =>
-          prev.map((t, idx) => (idx === i ? { ...t, status: "done", progress: 100 } : t))
-        )
-      } catch (err) {
-        console.error("Upload failed for", file.name, err)
-        setTasks((prev) =>
-          prev.map((t, idx) => (idx === i ? { ...t, status: "error", progress: 0 } : t))
-        )
-      }
+  const [tasks, setTasks] = useState<Task[]>([])
+  const internalRef = useRef<HTMLInputElement>(null)
+  const inputRef = fileInputRef || internalRef
+  async function run(task: Task) {
+    setTasks(current => current.map(item => item.id === task.id ? { ...item, status: "preparing", progress: 0, error: undefined } : item))
+    try {
+      await uploadFile(task.file, progress => setTasks(current => current.map(item => item.id === task.id ? { ...item, status: "uploading", progress } : item)))
+      setTasks(current => current.map(item => item.id === task.id ? { ...item, status: "done", progress: 100 } : item))
+      onUpload()
+    } catch (error) {
+      setTasks(current => current.map(item => item.id === task.id ? { ...item, status: "error", error: error instanceof Error ? error.message : "Upload failed" } : item))
     }
-
-    onUpload()
-    setTimeout(() => {
-      setTasks([])
-    }, 3000)
   }
-
-  return (
-    <section aria-label="Upload files" className="flex flex-col gap-3">
-      <div
-        id="dropzone-area"
-        onDragOver={(e) => {
-          e.preventDefault()
-          setDragging(true)
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault()
-          setDragging(false)
-          handleFiles(e.dataTransfer.files)
-        }}
-        onClick={() => actualInputRef.current?.click()}
-        className={cn(
-          "w-full rounded-xl border border-dashed bg-surface-container-low transition-colors duration-150 py-10 px-6 flex flex-col items-center justify-center gap-3 cursor-pointer text-center select-none",
-          dragging
-            ? "border-secondary bg-surface-container"
-            : "border-primary/80 hover:border-secondary hover:bg-surface-container"
-        )}
-      >
-        <div className="w-11 h-11 rounded-md bg-surface-container-high border border-outline-variant flex items-center justify-center text-on-surface">
-          <span className="material-symbols-outlined text-secondary" style={{ fontSize: "20px" }} aria-hidden="true">
-            cloud_upload
-          </span>
-        </div>
-        <div className="flex flex-col gap-1">
-          <span className="font-title text-title-sm text-on-surface font-medium">
-            Drag and drop files here
-          </span>
-          <span className="font-body text-body-sm text-on-surface-variant">
-            or click to browse from your device (encrypted with ML-KEM-768)
-          </span>
-        </div>
-        <input
-          ref={actualInputRef}
-          type="file"
-          multiple
-          className="sr-only"
-          onChange={(e) => {
-            handleFiles(e.target.files)
-            e.target.value = ""
-          }}
-        />
-      </div>
-
-      {/* Active Upload Tasks Progress */}
-      {tasks.length > 0 && (
-        <div className="flex flex-col gap-2 rounded-lg border border-outline-variant bg-surface-container p-3">
-          {tasks.map((task, idx) => (
-            <div key={idx} className="flex flex-col gap-1">
-              <div className="flex items-center justify-between text-body-sm">
-                <span className="text-on-surface font-medium truncate max-w-[280px]">
-                  {task.name}
-                </span>
-                <span className="text-on-surface-variant font-mono text-mono-sm">
-                  {task.status === "encrypting"
-                    ? "ML-KEM Encrypting..."
-                    : task.status === "uploading"
-                    ? `${task.progress}%`
-                    : task.status === "done"
-                    ? "Encrypted & Saved"
-                    : "Failed"}
-                </span>
-              </div>
-              <div className="w-full h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
-                <div
-                  className={cn(
-                    "h-full rounded-full transition-all duration-200",
-                    task.status === "error"
-                      ? "bg-error"
-                      : task.status === "done"
-                      ? "bg-secondary"
-                      : "bg-primary"
-                  )}
-                  style={{ width: `${task.progress}%` }}
-                />
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
-  )
+  async function addFiles(files: FileList | null) {
+    if (!files?.length) return
+    const added: Task[] = Array.from(files, file => ({ id: crypto.randomUUID(), file, progress: 0, status: "preparing" }))
+    setTasks(current => [...current, ...added])
+    for (const task of added) await run(task)
+  }
+  return <section aria-label="Upload files" className="space-y-3">
+    <div role="button" tabIndex={0} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); inputRef.current?.click() } }} onClick={() => inputRef.current?.click()}
+      onDragOver={event => {event.preventDefault(); setDragging(true)}} onDragLeave={() => setDragging(false)} onDrop={event => {event.preventDefault(); setDragging(false); void addFiles(event.dataTransfer.files)}}
+      className={cn("flex cursor-pointer flex-col items-center gap-2 rounded-xl border border-dashed bg-surface-container-low px-6 py-5 text-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary", dragging ? "border-secondary bg-surface-container" : "border-outline hover:border-primary hover:bg-surface-container")}>
+      <span className="material-symbols-outlined text-2xl text-secondary" aria-hidden="true">cloud_upload</span><p className="text-sm font-medium">Drop files here to upload</p><p className="text-xs text-on-surface-variant">or click to choose files from your device · Up to 200 MB each</p>
+      <input ref={inputRef} type="file" multiple className="sr-only" tabIndex={-1} onClick={event => event.stopPropagation()} onChange={event => {void addFiles(event.target.files); event.target.value = ""}} />
+    </div>
+    {tasks.length > 0 && <div className="space-y-3 rounded-xl border border-outline-variant bg-surface-container-low p-4" aria-live="polite"><div className="flex justify-between"><span className="text-sm font-medium">Uploads</span><button className="text-xs text-on-surface-variant hover:text-on-surface" onClick={() => setTasks(current => current.filter(task => task.status !== "done"))}>Clear completed</button></div>
+      {tasks.map(task => <div key={task.id} className="space-y-1"><div className="flex items-center justify-between gap-3 text-sm"><span className="truncate">{task.file.name}</span><span className={cn("shrink-0 text-xs", task.status === "error" ? "text-error" : "text-on-surface-variant")}>{task.status === "preparing" ? "Preparing…" : task.status === "uploading" ? `${task.progress}%` : task.status === "done" ? "Uploaded" : "Failed"}</span></div>
+        <div className="h-1 overflow-hidden rounded-full bg-surface-container-highest"><div className={cn("h-full rounded-full", task.status === "error" ? "bg-error" : "bg-primary")} style={{ width: `${task.progress}%` }} /></div>
+        {task.status === "error" && <div className="flex justify-between gap-3 text-xs"><span className="text-error">{task.error}</span><button className="text-secondary underline" onClick={() => void run(task)}>Retry</button></div>}
+      </div>)}
+    </div>}
+  </section>
 }

@@ -1,6 +1,7 @@
 "use client"
 
-import { useState, useMemo } from "react"
+import { useState, useMemo, useEffect } from "react"
+import { createPortal } from "react-dom"
 import { cn } from "@/lib/utils"
 import { formatBytes, type VaultFile } from "@/lib/mock-data"
 import {
@@ -34,9 +35,32 @@ export function FileTable({
   onRenameFile,
   onRefresh,
 }: FileTableProps) {
+  const [sortBy, setSortBy] = useState<"name" | "date" | "size">("name")
   const [viewMode, setViewMode] = useState<"list" | "grid">("list")
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null)
+  const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 })
+
+  function toggleMenu(event: React.MouseEvent<HTMLButtonElement>, id: string, width: number, height: number) {
+    event.stopPropagation()
+    if (activeMenuId === id) { setActiveMenuId(null); return }
+    const rect = event.currentTarget.getBoundingClientRect()
+    const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))
+    const below = rect.bottom + 4
+    const top = below + height <= window.innerHeight - 8 ? below : Math.max(8, rect.top - height - 4)
+    setMenuPosition({ top, left })
+    setActiveMenuId(id)
+  }
+
+  useEffect(() => {
+    if (!activeMenuId) return
+    const close = () => setActiveMenuId(null)
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") close() }
+    window.addEventListener("scroll", close, true)
+    window.addEventListener("resize", close)
+    window.addEventListener("keydown", onKey)
+    return () => { window.removeEventListener("scroll", close, true); window.removeEventListener("resize", close); window.removeEventListener("keydown", onKey) }
+  }, [activeMenuId])
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null)
 
   // Dialog States
@@ -46,8 +70,8 @@ export function FileTable({
   const [moveTarget, setMoveTarget] = useState<{ fileId: string; fileName: string } | null>(null)
 
   // Folders and mapping from store
-  const folders = useMemo(() => loadFolders(userEmail), [userEmail, currentFolderId, newFolderModalOpen])
-  const fileFolderMap = useMemo(() => loadFileFolderMap(userEmail), [userEmail, currentFolderId, moveTarget])
+  const folders = loadFolders(userEmail)
+  const fileFolderMap = loadFileFolderMap(userEmail)
 
   const currentFolder = folders.find((f) => f.id === currentFolderId)
 
@@ -70,13 +94,14 @@ export function FileTable({
       result = result.filter((f) => f.name.toLowerCase().includes(q))
     }
 
-    return result
-  }, [files, currentFolderId, fileFolderMap, searchQuery])
+    return [...result].sort((a, b) => sortBy === "name" ? a.name.localeCompare(b.name) : sortBy === "date" ? new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime() : b.size - a.size)
+  }, [files, currentFolderId, fileFolderMap, searchQuery, sortBy])
 
   // Visible folders (only at root when not searching)
   const visibleFolders = useMemo(() => {
-    if (searchQuery.trim() || currentFolderId) return []
-    return folders
+    if (searchQuery.trim()) return folders.filter(folder => folder.name.toLowerCase().includes(searchQuery.trim().toLowerCase()))
+    if (currentFolderId) return []
+    return [...folders].sort((a, b) => a.name.localeCompare(b.name))
   }, [folders, currentFolderId, searchQuery])
 
   function getFileBadge(name: string) {
@@ -164,13 +189,14 @@ export function FileTable({
             </div>
           ) : (
             <h2 id="suggested-files-heading" className="font-headline text-headline-md text-on-surface font-semibold">
-              {searchQuery ? `Search Results for "${searchQuery}"` : "Suggested Files"}
+              {searchQuery ? `Search Results for "${searchQuery}"` : "My files"}
             </h2>
           )}
         </div>
 
         {/* View Toggle & Folder Actions */}
         <div className="flex items-center gap-2">
+          <label className="sr-only" htmlFor="file-sort">Sort files</label><select id="file-sort" value={sortBy} onChange={event => setSortBy(event.target.value as "name" | "date" | "size")} className="rounded border border-outline-variant bg-surface-container-low px-2 py-1.5 text-sm text-on-surface"><option value="name">Name</option><option value="date">Newest</option><option value="size">Size</option></select>
           {!currentFolderId && (
             <button
               type="button"
@@ -227,7 +253,7 @@ export function FileTable({
           <span className="material-symbols-outlined animate-spin text-secondary" style={{ fontSize: "28px" }}>
             progress_activity
           </span>
-          <span className="font-body text-body-sm">Loading secure files...</span>
+          <span className="font-body text-body-sm">Loading files…</span>
         </div>
       ) : visibleFolders.length === 0 && visibleFiles.length === 0 ? (
         <div className="w-full h-48 rounded-lg border border-outline-variant bg-surface-container-low flex flex-col items-center justify-center gap-2 text-on-surface-variant">
@@ -235,7 +261,7 @@ export function FileTable({
             folder_off
           </span>
           <span className="font-body text-body-md text-on-surface">No files or folders found</span>
-          <span className="font-body text-body-sm">Upload files or drag them above to get started</span>
+          <span className="font-body text-body-sm">Upload files or create a folder to get started</span>
         </div>
       ) : viewMode === "list" ? (
         /* TABLE LIST VIEW */
@@ -279,8 +305,10 @@ export function FileTable({
                 return (
                   <tr
                     key={folder.id}
-                    onClick={() => setSelectedId(folder.id)}
-                    onDoubleClick={() => setCurrentFolderId(folder.id)}
+                    onClick={() => setCurrentFolderId(folder.id)}
+                    onKeyDown={(event) => { if (event.target === event.currentTarget && event.key === "Enter") setCurrentFolderId(folder.id) }}
+                    tabIndex={0}
+                    aria-label={`Open folder ${folder.name}`}
                     className={cn(
                       "transition-colors duration-150 cursor-pointer select-none",
                       isSelected
@@ -322,10 +350,10 @@ export function FileTable({
                       <button
                         type="button"
                         onClick={(e) => {
-                          e.stopPropagation()
-                          setActiveMenuId(activeMenuId === folder.id ? null : folder.id)
+                          toggleMenu(e, folder.id, 176, 120)
                         }}
-                        aria-label="Folder options"
+                        aria-label={`Options for folder ${folder.name}`}
+                        aria-expanded={activeMenuId === folder.id}
                         className="text-on-surface-variant hover:text-on-surface p-1 rounded hover:bg-surface-container-high"
                       >
                         <span className="material-symbols-outlined" style={{ fontSize: "18px" }}>
@@ -334,10 +362,10 @@ export function FileTable({
                       </button>
 
                       {/* Dropdown Menu */}
-                      {activeMenuId === folder.id && (
+                      {activeMenuId === folder.id && createPortal(
                         <>
                           <div className="fixed inset-0 z-30" onClick={() => setActiveMenuId(null)} />
-                          <div className="absolute right-3 top-full mt-1 w-44 rounded-lg border border-outline-variant bg-surface-container-high shadow-xl p-1 z-40 text-left flex flex-col gap-0.5">
+                          <div style={menuPosition} className="fixed w-44 rounded-lg border border-outline-variant bg-surface-container-high shadow-xl p-1 z-40 text-left flex flex-col gap-0.5">
                             <button
                               type="button"
                               onClick={() => {
@@ -379,7 +407,7 @@ export function FileTable({
                               Delete Folder
                             </button>
                           </div>
-                        </>
+                        </>, document.body
                       )}
                     </td>
                   </tr>
@@ -430,10 +458,10 @@ export function FileTable({
                       <button
                         type="button"
                         onClick={(e) => {
-                          e.stopPropagation()
-                          setActiveMenuId(activeMenuId === file.id ? null : file.id)
+                          toggleMenu(e, file.id, 192, 160)
                         }}
-                        aria-label="File options"
+                        aria-label={`Options for file ${file.name}`}
+                        aria-expanded={activeMenuId === file.id}
                         className="text-on-surface-variant hover:text-on-surface p-1 rounded hover:bg-surface-container-high"
                       >
                         <span className="material-symbols-outlined" style={{ fontSize: "18px" }}>
@@ -442,10 +470,10 @@ export function FileTable({
                       </button>
 
                       {/* Dropdown Menu */}
-                      {activeMenuId === file.id && (
+                      {activeMenuId === file.id && createPortal(
                         <>
                           <div className="fixed inset-0 z-30" onClick={() => setActiveMenuId(null)} />
-                          <div className="absolute right-3 top-full mt-1 w-48 rounded-lg border border-outline-variant bg-surface-container-high shadow-xl p-1 z-40 text-left flex flex-col gap-0.5">
+                          <div style={menuPosition} className="fixed w-48 rounded-lg border border-outline-variant bg-surface-container-high shadow-xl p-1 z-40 text-left flex flex-col gap-0.5">
                             <button
                               type="button"
                               onClick={() => {
@@ -457,7 +485,7 @@ export function FileTable({
                               <span className="material-symbols-outlined text-secondary" style={{ fontSize: "16px" }}>
                                 download
                               </span>
-                              Download & Decrypt
+                              Download
                             </button>
                             <button
                               type="button"
@@ -499,7 +527,7 @@ export function FileTable({
                               Delete File
                             </button>
                           </div>
-                        </>
+                        </>, document.body
                       )}
                     </td>
                   </tr>
@@ -515,8 +543,11 @@ export function FileTable({
           {visibleFolders.map((folder) => (
             <div
               key={folder.id}
-              onClick={() => setSelectedId(folder.id)}
-              onDoubleClick={() => setCurrentFolderId(folder.id)}
+              onClick={() => setCurrentFolderId(folder.id)}
+              onKeyDown={(event) => { if (event.target === event.currentTarget && event.key === "Enter") setCurrentFolderId(folder.id) }}
+              tabIndex={0}
+              role="button"
+              aria-label={`Open folder ${folder.name}`}
               className={cn(
                 "rounded-lg border border-outline-variant bg-surface-container-low p-4 flex flex-col gap-3 cursor-pointer transition-colors duration-150",
                 selectedId === folder.id
@@ -559,7 +590,7 @@ export function FileTable({
                     e.stopPropagation()
                     onDownloadFile(file.id)
                   }}
-                  title="Download & Decrypt"
+                  title="Download"
                   className="text-on-surface-variant hover:text-secondary p-1 rounded"
                 >
                   <span className="material-symbols-outlined" style={{ fontSize: "18px" }}>

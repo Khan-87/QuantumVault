@@ -2,6 +2,7 @@ import { fetchUserSalt, loginUser, registerUser } from './api'
 import { generateIdentity, deriveWrappingKey, createPrivateKeyBackup, restorePrivateKey, verifyKeyPair, DEFAULT_ARGON2_PARAMS, uint8ToBase64, base64ToUint8, zeroFill } from './crypto'
 import { initializeVaultState, clearVaultState } from './vault-state'
 import { setSessionPrivateKey } from './session-keys'
+import { saveProfile } from './profile'
 import { passwordPolicyError } from './password-policy'
 
 export async function openVaultSession(email: string, password: string, registration?: { firstName: string; lastName: string }) {
@@ -32,6 +33,9 @@ export async function openVaultSession(email: string, password: string, registra
       token = result.token
     }
     await initializeVaultState(email, privateKey, token)
+    if (registration) {
+      try { await saveProfile(email, registration) } catch { /* The account exists; allow sign-in and retry profile saving. */ }
+    }
     setSessionPrivateKey(privateKey)
     opened = true
     return { token, email, kyberPublicKey: publicKey }

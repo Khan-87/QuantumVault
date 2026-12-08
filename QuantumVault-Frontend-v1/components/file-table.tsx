@@ -70,8 +70,8 @@ export function FileTable({
   const [moveTarget, setMoveTarget] = useState<{ fileId: string; fileName: string } | null>(null)
 
   // Folders and mapping from store
-  const folders = useMemo(() => loadFolders(userEmail), [userEmail, currentFolderId, newFolderModalOpen])
-  const fileFolderMap = useMemo(() => loadFileFolderMap(userEmail), [userEmail, currentFolderId, moveTarget])
+  const folders = loadFolders(userEmail)
+  const fileFolderMap = loadFileFolderMap(userEmail)
 
   const currentFolder = folders.find((f) => f.id === currentFolderId)
 

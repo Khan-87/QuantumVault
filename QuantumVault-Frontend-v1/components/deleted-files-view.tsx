@@ -373,7 +373,7 @@ export function DeletedFilesView({
                           type="button"
                           onClick={() => setPurgeTarget(item)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-error/30 bg-error-container/20 hover:bg-error-container/40 text-error text-body-sm font-medium transition-colors"
-                          title="Permanently purge from encrypted storage"
+                          title="Permanently delete"
                         >
                           <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>
                             delete_forever
@@ -410,7 +410,7 @@ export function DeletedFilesView({
             </div>
             <p className="font-body text-body-sm text-on-surface-variant leading-relaxed">
               Are you sure you want to permanently delete all {trashItems.length} files ({formatBytes(totalBytes)})?
-              This action <strong className="text-on-surface">cannot be undone</strong> and will completely purge the encrypted ciphertext from AWS S3.
+              This action <strong className="text-on-surface">cannot be undone</strong> and removes these files from your vault. Retained backups may remain according to the storage policy.
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -454,7 +454,7 @@ export function DeletedFilesView({
             </div>
             <p className="font-body text-body-sm text-on-surface-variant leading-relaxed">
               Are you sure you want to permanently delete &ldquo;<strong className="text-on-surface">{purgeTarget.name}</strong>&rdquo;?
-              The encrypted data will be destroyed from AWS storage immediately.
+              The file will be removed from your vault. Retained backups may remain according to the storage policy.
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button

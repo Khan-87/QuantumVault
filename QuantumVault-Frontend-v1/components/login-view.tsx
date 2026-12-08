@@ -80,7 +80,7 @@ export function LoginView({
             QuantumVault
           </h1>
           <p className="font-body text-body-sm text-on-surface-variant mt-1">
-            Zero-knowledge, post-quantum encrypted cloud vault
+            A simple home for all your files
           </p>
         </div>
 
@@ -196,12 +196,12 @@ export function LoginView({
               {loading ? (
                 <>
                   <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" />
-                  Deriving ML-KEM-768 Keys...
+                  {isRegistering ? "Creating your account…" : "Signing in…"}
                 </>
               ) : isRegistering ? (
-                "Create Encrypted Vault"
+                "Create account"
               ) : (
-                "Sign In to Vault"
+                "Sign in"
               )}
             </button>
           </form>
@@ -215,14 +215,12 @@ export function LoginView({
               }}
               className="font-body text-body-sm text-secondary hover:underline"
             >
-              {isRegistering ? "Already have a vault? Sign in" : "Need a vault? Create an account"}
+              {isRegistering ? "Already have an account? Sign in" : "New here? Create an account"}
             </button>
           </div>
         </div>
 
-        <p className="mt-6 text-center font-mono text-[11px] text-on-surface-variant/70">
-          ML-KEM-768 • AES-256-GCM • Zero-Knowledge
-        </p>
+
       </div>
     </main>
   )

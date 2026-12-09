@@ -25,10 +25,10 @@ describe('QuantumVault CDK Backend Stack', () => {
     });
 
     // Users, files and recipient access records.
-    template.resourceCountIs('AWS::DynamoDB::Table', 3);
+    template.resourceCountIs('AWS::DynamoDB::Table', 6);
     template.resourcePropertiesCountIs('AWS::DynamoDB::Table', {
       PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true },
-    }, 3);
+    }, 5);
     for (const table of Object.values(template.findResources('AWS::DynamoDB::Table'))) {
       expect(table).toMatchObject({ DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain' });
     }
@@ -37,7 +37,7 @@ describe('QuantumVault CDK Backend Stack', () => {
     template.resourceCountIs('AWS::ApiGateway::RestApi', 1);
 
     // 8 application Lambda functions (auth + files).
-    template.resourceCountIs('AWS::Lambda::Function', 12);
+    template.resourceCountIs('AWS::Lambda::Function', 15);
     template.resourceCountIs('Custom::S3AutoDeleteObjects', 0);
 
     // JWT signing secret is generated at deploy time, never hard-coded.

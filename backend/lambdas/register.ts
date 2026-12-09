@@ -1,8 +1,9 @@
 import { APIGatewayProxyHandler } from 'aws-lambda';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, UpdateCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import * as bcrypt from 'bcryptjs';
 import { CORS_HEADERS, signJwt } from './auth-utils';
+import { challengeKey, codeDigest, MAX_ATTEMPTS } from './verification-utils';
 
 const ddbClient = new DynamoDBClient({});
 const docClient = DynamoDBDocumentClient.from(ddbClient);
@@ -30,6 +31,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
       argon2Params,
       firstName,
       lastName,
+      verificationCode,
     } = JSON.parse(event.body);
 
     if (!email || !authHash || !salt) {
@@ -110,6 +112,22 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     }
 
     const normalizedEmail = email.trim().toLowerCase();
+    if (typeof verificationCode !== 'string' || !/^\d{8}$/.test(verificationCode)) {
+      return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Enter the 8-digit verification code.' }) };
+    }
+    const now = Math.floor(Date.now() / 1000);
+    let challenge;
+    try {
+      challenge = await docClient.send(new UpdateCommand({TableName: process.env.VERIFICATION_TABLE, Key: {id: challengeKey(normalizedEmail)},
+        UpdateExpression: 'ADD attempts :one',
+        ConditionExpression: 'attribute_exists(codeHash) AND expiresAt > :now AND attempts < :limit',
+        ExpressionAttributeValues: {':one': 1, ':now': now, ':limit': MAX_ATTEMPTS}, ReturnValues: 'ALL_NEW'}));
+    } catch (error: any) {
+      if (error?.name === 'ConditionalCheckFailedException') return {statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({error: 'Code expired or too many attempts. Request a new code.'})};
+      throw error;
+    }
+    const expectedHash = codeDigest(normalizedEmail, verificationCode, JWT_SECRET!);
+    if (challenge.Attributes?.codeHash !== expectedHash) return {statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({error: 'Incorrect code. Please try again.'})};
 
     // Check if user already exists
     const existingUser = await docClient.send(
@@ -130,10 +148,11 @@ export const handler: APIGatewayProxyHandler = async (event) => {
 
     // Save to DynamoDB
     await docClient.send(
-      new PutCommand({
-        TableName: USERS_TABLE,
-        ConditionExpression: 'attribute_not_exists(email)',
-        Item: {
+      new TransactWriteCommand({ TransactItems: [
+        { Delete: {TableName: process.env.VERIFICATION_TABLE, Key: {id: challengeKey(normalizedEmail)},
+          ConditionExpression: 'codeHash = :hash AND expiresAt > :now AND attempts <= :limit',
+          ExpressionAttributeValues: {':hash': expectedHash, ':now': Math.floor(Date.now() / 1000), ':limit': MAX_ATTEMPTS}} },
+        { Put: { TableName: USERS_TABLE, ConditionExpression: 'attribute_not_exists(email)', Item: {
           email: normalizedEmail,
           pbkdf2Salt: salt,
           passwordHash: authHashHashed,
@@ -145,8 +164,9 @@ export const handler: APIGatewayProxyHandler = async (event) => {
           lastName: lastName || '',
           storageUsed: 0,
           createdAt: new Date().toISOString(),
-        },
-      })
+          emailVerified: true,
+        } } },
+      ] })
     );
 
     const token = signJwt({ email: normalizedEmail }, JWT_SECRET);
@@ -157,7 +177,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
       body: JSON.stringify({ token, email: normalizedEmail }),
     };
   } catch (error: any) {
-    if (error?.name === 'ConditionalCheckFailedException') return { statusCode: 409, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Account already exists' }) };
+    if (error?.name === 'ConditionalCheckFailedException' || error?.name === 'TransactionCanceledException') return { statusCode: 409, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Account or verification code changed. Please try again.' }) };
     console.error('Error during registration:', error);
     return {
       statusCode: 500,

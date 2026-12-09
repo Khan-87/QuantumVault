@@ -4,6 +4,8 @@ import { useState } from "react"
 import { Eye, EyeOff, Lock, Mail, User, Loader2 } from "lucide-react"
 import { openVaultSession } from "@/lib/auth-session"
 import { passwordPolicyError } from "@/lib/password-policy"
+import { requestVerificationCode } from "@/lib/api"
+import { BrandMark } from "@/components/brand-mark"
 
 export function LoginView({
   onSignIn,
@@ -28,6 +30,28 @@ export function LoginView({
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [verifying, setVerifying] = useState(false)
+  const [verificationCode, setVerificationCode] = useState("")
+  const [notice, setNotice] = useState("")
+
+  async function sendCode() {
+    setLoading(true); setError(null); setNotice("")
+    try { await requestVerificationCode(email); setVerifying(true); setNotice("If the address can be used, a code is on its way. Check your inbox and spam folder.") }
+    catch (err) { setError(err instanceof Error ? err.message : "Could not send the code.") }
+    finally { setLoading(false) }
+  }
+
+  async function verifyAndCreate(e: React.FormEvent) {
+    e.preventDefault(); setError(null); setNotice("")
+    if (!/^\d{8}$/.test(verificationCode)) { setError("Enter the 8-digit code from your email."); return }
+    setLoading(true)
+    try {
+      const result = await openVaultSession(email, password, {firstName, lastName, verificationCode})
+      setPassword(""); setConfirmPassword(""); setVerificationCode("")
+      onSignIn(result.token, result.email, result.kyberPublicKey)
+    } catch (err) { setError(err instanceof Error ? err.message : "Could not create your account.") }
+    finally { setLoading(false) }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -57,35 +81,40 @@ export function LoginView({
     setLoading(true)
 
     try {
-      const result = await openVaultSession(email, password, isRegistering ? { firstName, lastName } : undefined)
+      if (isRegistering) { await sendCode(); return }
+      const result = await openVaultSession(email, password)
       onSignIn(result.token, result.email, result.kyberPublicKey)
     } catch (err: any) {
       console.error(err)
       setError(err.message || "An authentication error occurred")
     } finally {
-      setPassword("")
-      setConfirmPassword("")
+      if (!isRegistering) { setPassword(""); setConfirmPassword("") }
       setLoading(false)
     }
   }
+
+  if (verifying) return <main className="flex min-h-screen items-center justify-center bg-surface px-4 py-8"><div className="w-full max-w-md">
+    <button type="button" disabled={loading} onClick={() => {setVerifying(false); setVerificationCode(""); setError(null); setNotice("")}} className="mb-4 text-sm text-secondary hover:underline">← Change account details</button>
+    <div className="rounded-xl border border-outline-variant bg-surface-container-low p-6 sm:p-8 shadow-xl">
+      <h1 className="text-xl font-semibold">Check your email</h1><p className="mt-2 text-sm text-on-surface-variant">Enter the 8-digit verification code sent to <strong className="break-all">{email.trim().toLowerCase()}</strong>. It expires after 10 minutes.</p>
+      <form onSubmit={verifyAndCreate} className="mt-5 flex flex-col gap-4">
+        {error && <p role="alert" className="rounded-md border border-error/50 bg-error-container/40 p-3 text-xs text-on-error-container">{error}</p>}
+        {notice && <p role="status" className="text-xs text-on-surface-variant">{notice}</p>}
+        <label htmlFor="verificationCode" className="text-sm">Verification code</label>
+        <input id="verificationCode" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" maxLength={8} required value={verificationCode} onChange={event => setVerificationCode(event.target.value.replace(/\D/g, ''))} disabled={loading} className="h-10 rounded-md border border-outline-variant bg-surface-container px-3 text-on-surface outline-none focus:border-primary" />
+        <button disabled={loading} className="h-10 rounded-md bg-primary font-medium text-on-primary disabled:opacity-50">{loading ? "Creating your account…" : "Verify and create account"}</button>
+      </form>
+      <button type="button" disabled={loading} onClick={() => void sendCode()} className="mt-4 text-sm text-secondary underline disabled:opacity-50">Resend code</button>
+    </div>
+  </div></main>
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-surface px-4 py-8">
       <div className="w-full max-w-md">
         {onBack && <button type="button" onClick={onBack} className="mb-4 text-sm text-secondary hover:underline">← Back to home</button>}
         <div className="mb-8 flex flex-col items-center text-center">
-          <div className="flex size-12 items-center justify-center rounded-xl bg-primary/20 border border-primary/40 text-secondary mb-3">
-            <span
-              className="material-symbols-outlined text-secondary"
-              style={{ fontSize: "28px", fontVariationSettings: "'FILL' 1" }}
-              aria-hidden="true"
-            >
-              cloud
-            </span>
-          </div>
-          <h1 className="font-headline text-headline-lg font-semibold tracking-tight text-on-surface">
-            QuantumVault
-          </h1>
+          <BrandMark className="mb-3 size-12" />
+          <h1 className="qv-brand-name text-headline-lg text-on-surface">QuantumVault</h1>
           <p className="font-body text-body-sm text-on-surface-variant mt-1">
             A simple home for all your files
           </p>
@@ -175,6 +204,8 @@ export function LoginView({
                   {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
                 </button>
               </div>
+              {isRegistering && <p className="text-xs text-on-surface-variant">Use 12 or more characters, including uppercase and lowercase letters, a number, and a symbol.</p>}
+              {isRegistering && password && passwordPolicyError(password) && <p role="status" className="text-xs text-error">{passwordPolicyError(password)}</p>}
             </div>
 
             {isRegistering && (

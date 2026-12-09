@@ -118,6 +118,7 @@ export async function registerUser(
   encryptedPrivateKey: string,
   privateKeyNonce: string,
   argon2Params: Argon2Params,
+  verificationCode: string,
   firstName?: string,
   lastName?: string
 ): Promise<{ token: string; email: string }> {
@@ -132,6 +133,7 @@ export async function registerUser(
       encryptedPrivateKey,
       privateKeyNonce,
       argon2Params,
+      verificationCode,
       firstName,
       lastName,
     }),
@@ -143,6 +145,18 @@ export async function registerUser(
   }
 
   return res.json();
+}
+
+export async function requestVerificationCode(email: string): Promise<void> {
+  const res = await fetch(`${API_URL}auth/request-verification`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: email.trim().toLowerCase() }),
+  });
+  if (!res.ok) {
+    let message = 'Could not send a verification code. Please try again.';
+    try { message = (await res.json()).error || message; } catch { /* use fallback */ }
+    throw new Error(message);
+  }
 }
 
 // ─── 3. User Login (Zero-Knowledge) ─────────────────────────────────────────

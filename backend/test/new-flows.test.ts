@@ -1,5 +1,5 @@
 import { mockClient } from 'aws-sdk-client-mock';
-import { DynamoDBDocumentClient, GetCommand, UpdateCommand, ScanCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, UpdateCommand, ScanCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import * as bcrypt from 'bcryptjs';
 import { signJwt, ownerIdForEmail } from '../lambdas/auth-utils';
@@ -8,6 +8,7 @@ import { handler as vaultState } from '../lambdas/vault-state';
 import { handler as register } from '../lambdas/register';
 import { handler as updateMetadata } from '../lambdas/update-metadata';
 import { initializeUsage } from '../lambdas/storage-quota';
+import { codeDigest } from '../lambdas/verification-utils';
 const db = mockClient(DynamoDBDocumentClient);
 const email = 'alice@example.com';
 const token = signJwt({ email }, process.env.JWT_SECRET!);
@@ -36,6 +37,7 @@ describe('password backup changes', () => {
 describe('encrypted organization', () => {
   it('rejects a conflicting change from another device', async () => {
     db.on(UpdateCommand).rejects(Object.assign(new Error('conflict'), { name: 'ConditionalCheckFailedException' }));
+    db.on(GetCommand).resolves({});
     const result = await call(vaultState, event('PUT', { encryptedState: 'x'.repeat(100), revision: 1 }));
     expect(result.statusCode).toBe(409);
     expect(db.commandCalls(UpdateCommand)[0].args[0].input.ConditionExpression).toContain('vaultRevision = :revision');
@@ -44,10 +46,11 @@ describe('encrypted organization', () => {
 describe('account registration', () => {
   it('does not overwrite an account created concurrently', async () => {
     db.on(GetCommand).resolves({});
-    db.on(PutCommand).rejects(Object.assign(new Error('conflict'), { name: 'ConditionalCheckFailedException' }));
-    const result = await call(register, event('POST', { email, authHash: 'a'.repeat(64), salt: 'a'.repeat(32), kyberPublicKey: Buffer.alloc(1184).toString('base64'), encryptedPrivateKey: Buffer.alloc(2416).toString('base64'), privateKeyNonce: Buffer.alloc(12).toString('base64') }));
+    db.on(UpdateCommand).resolves({Attributes: {codeHash: codeDigest(email, '12345678', process.env.JWT_SECRET!)}});
+    db.on(TransactWriteCommand).rejects(Object.assign(new Error('conflict'), { name: 'TransactionCanceledException' }));
+    const result = await call(register, event('POST', { email, verificationCode: '12345678', authHash: 'a'.repeat(64), salt: 'a'.repeat(32), kyberPublicKey: Buffer.alloc(1184).toString('base64'), encryptedPrivateKey: Buffer.alloc(2416).toString('base64'), privateKeyNonce: Buffer.alloc(12).toString('base64') }));
     expect(result.statusCode).toBe(409);
-    expect(db.commandCalls(PutCommand)[0].args[0].input.ConditionExpression).toContain('attribute_not_exists');
+    expect(db.commandCalls(TransactWriteCommand)[0].args[0].input.TransactItems?.[1].Put?.ConditionExpression).toContain('attribute_not_exists');
   });
 });
 describe('quota migration', () => {
@@ -64,6 +67,7 @@ describe('quota migration', () => {
 
 describe('encrypted filename update', () => {
   it('only replaces metadata when ownership and the previous version match', async () => {
+    db.on(GetCommand).resolves({Item: {ownerID: ownerIdForEmail(email), fileStatus: 'uploaded'}});
     db.on(UpdateCommand).resolves({});
     const evt = { ...event('POST', { encryptedMetadata: 'x'.repeat(100), previousMetadata: 'old-ciphertext' }), pathParameters: { fileId: 'file-1' } };
     expect((await call(updateMetadata, evt)).statusCode).toBe(200);

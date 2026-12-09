@@ -1,6 +1,7 @@
+import { createHash } from 'crypto';
 import { APIGatewayProxyHandler } from 'aws-lambda';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { CORS_HEADERS, ownerIdForEmail, verifyJwt } from './auth-utils';
 
@@ -40,6 +41,11 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     };
   }
 
+  let body: any;
+  try { body = JSON.parse(event.body || '{}'); } catch { return {statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({error: 'Invalid JSON body'})}; }
+  const vault = body.vault;
+  if (vault !== undefined && (typeof vault?.encryptedState !== 'string' || vault.encryptedState.length < 40 || vault.encryptedState.length > 200000 || !Number.isSafeInteger(vault.revision) || vault.revision < 0)) return {statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({error: 'Invalid vault state'})};
+  const digest = vault ? createHash('sha256').update(JSON.stringify([vault.revision, vault.encryptedState])).digest('hex') : undefined;
   let fileId = event.pathParameters?.fileId;
   if (!fileId && event.body) {
     try {
@@ -63,7 +69,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
 
   try {
     const result = await docClient.send(
-      new GetCommand({ TableName: FILES_TABLE, Key: { fileId } })
+      new GetCommand({ TableName: FILES_TABLE, Key: { fileId }, ConsistentRead: true })
     );
     const file = result.Item;
     if (!file) {
@@ -82,10 +88,18 @@ export const handler: APIGatewayProxyHandler = async (event) => {
       };
     }
 
+    if (vault && file.fileStatus === 'uploaded' && file.confirmationDigest === digest) return {statusCode: 200, headers: CORS_HEADERS, body: JSON.stringify({success: true, fileId, revision: file.confirmationRevision})};
+    if (vault && file.fileStatus === 'uploaded') return {statusCode: 409, headers: CORS_HEADERS, body: JSON.stringify({error: 'Upload already confirmed with different organization. Reload your vault.'})};
+    if (!vault && file.fileStatus === 'uploaded') return {statusCode: 200, headers: CORS_HEADERS, body: JSON.stringify({success: true, fileId})};
+    let objectVersion: string | undefined;
     try {
       const head = await s3Client.send(
         new HeadObjectCommand({ Bucket: BUCKET_NAME, Key: file.s3CiphertextKey })
       );
+      objectVersion = head.VersionId;
+      if (file.uploadReservation && (!objectVersion || objectVersion === 'null')) {
+        return {statusCode: 503, headers: CORS_HEADERS, body: JSON.stringify({error: 'Storage versioning is unavailable. Please retry later.'})};
+      }
       if (typeof head.ContentLength === 'number' && head.ContentLength !== file.fileSize) {
         return {
           statusCode: 400,
@@ -102,24 +116,26 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     }
 
     await docClient.send(
-      new UpdateCommand({
-        TableName: FILES_TABLE,
-        Key: { fileId },
-        UpdateExpression: 'set fileStatus = :status',
-        ConditionExpression: 'ownerID = :ownerID',
-        ExpressionAttributeValues: {
-          ':status': 'uploaded',
-          ':ownerID': file.ownerID,
-        },
-      })
+      new TransactWriteCommand({TransactItems: [
+        vault ? {Update: {TableName: process.env.USERS_TABLE, Key: {email: user.email},
+          UpdateExpression: 'SET vaultState = :state, vaultRevision = :next' + (file.uploadReservation ? ', pendingFileUploads = pendingFileUploads - :one' : ''),
+          ConditionExpression: 'attribute_exists(email) AND (vaultRevision = :revision OR (attribute_not_exists(vaultRevision) AND :revision = :zero))' + (file.uploadReservation ? ' AND pendingFileUploads >= :one' : ''),
+          ExpressionAttributeValues: {...(file.uploadReservation ? {':one': 1} : {}), ':state': vault.encryptedState, ':next': vault.revision + 1, ':revision': vault.revision, ':zero': 0}}}
+        : file.uploadReservation ? {Update: {TableName: process.env.USERS_TABLE, Key: {email: user.email}, UpdateExpression: 'SET pendingFileUploads = pendingFileUploads - :one', ConditionExpression: 'pendingFileUploads >= :one', ExpressionAttributeValues: {':one': 1}}} : {ConditionCheck: {TableName: process.env.USERS_TABLE, Key: {email: user.email}, ConditionExpression: 'attribute_exists(email)'}},
+        {Update: {TableName: FILES_TABLE, Key: {fileId},
+          UpdateExpression: (vault ? 'SET fileStatus = :status, confirmationDigest = :digest, confirmationRevision = :next' : 'SET fileStatus = :status') + (objectVersion ? ', s3VersionId = :version' : '') + ' REMOVE uploadReservation',
+          ConditionExpression: (vault || file.uploadReservation ? 'ownerID = :ownerID AND fileStatus = :pending' : 'ownerID = :ownerID AND (attribute_not_exists(fileStatus) OR fileStatus = :pending OR fileStatus = :status)') + (file.uploadReservation ? ' AND attribute_exists(uploadReservation)' : ' AND attribute_not_exists(uploadReservation)'),
+          ExpressionAttributeValues: {':status': 'uploaded', ':pending': 'pending', ':ownerID': file.ownerID, ...(objectVersion ? {':version': objectVersion} : {}), ...(vault ? {':digest': digest, ':next': vault.revision + 1} : {})}}},
+      ]})
     );
 
     return {
       statusCode: 200,
       headers: CORS_HEADERS,
-      body: JSON.stringify({ success: true, fileId }),
+      body: JSON.stringify({ success: true, fileId, ...(vault ? {revision: vault.revision + 1} : {}) }),
     };
   } catch (error: any) {
+    if (error?.name === 'TransactionCanceledException') return {statusCode: 409, headers: CORS_HEADERS, body: JSON.stringify({error: 'File or folder state changed. Please retry.'})};
     console.error('Error confirming upload:', error);
     return {
       statusCode: 500,

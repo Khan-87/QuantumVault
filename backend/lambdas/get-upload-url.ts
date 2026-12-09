@@ -93,9 +93,9 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     await docClient.send(
       new TransactWriteCommand({ TransactItems: [{ Update: {
         TableName: process.env.USERS_TABLE, Key: { email: user.email },
-        UpdateExpression: 'SET storageUsed = storageUsed + :size',
+        UpdateExpression: 'SET storageUsed = storageUsed + :size ADD pendingFileUploads :one',
         ConditionExpression: 'storageUsed <= :remaining',
-        ExpressionAttributeValues: { ':size': fileSize, ':remaining': STORAGE_QUOTA - fileSize },
+        ExpressionAttributeValues: { ':one': 1, ':size': fileSize, ':remaining': STORAGE_QUOTA - fileSize },
       } }, { Put: {
         TableName: FILES_TABLE,
         Item: {
@@ -106,6 +106,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
           wrappedKey,
           s3CiphertextKey,
           fileStatus: 'pending',
+          uploadReservation: true,
           uploadTimestamp: new Date().toISOString(),
         },
         // A client-generated UUID must never overwrite another record.
@@ -119,7 +120,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
       body: JSON.stringify({ fileId, uploadUrl: ciphertextUrl }),
     };
   } catch (error: any) {
-    if (error?.name === 'TransactionCanceledException') return { statusCode: 409, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Storage quota exceeded or file already exists' }) };
+    if (error?.name === 'TransactionCanceledException') return { statusCode: 409, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Upload could not start. Storage may be full or the file may already exist.' }) };
     if (error?.name === 'ConditionalCheckFailedException') {
       return {
         statusCode: 409,

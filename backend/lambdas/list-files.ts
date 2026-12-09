@@ -60,7 +60,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     return {
       statusCode: 200,
       headers: CORS_HEADERS,
-      body: JSON.stringify({ files: result.Items || [], cursor: result.LastEvaluatedKey ? Buffer.from(JSON.stringify(result.LastEvaluatedKey)).toString('base64url') : undefined }),
+      body: JSON.stringify({ files: (result.Items || []).filter(file => file.fileStatus !== 'deleted' && file.fileStatus !== 'deleting'), cursor: result.LastEvaluatedKey ? Buffer.from(JSON.stringify(result.LastEvaluatedKey)).toString('base64url') : undefined }),
     };
   } catch (error: any) {
     console.error('Error listing files:', error);

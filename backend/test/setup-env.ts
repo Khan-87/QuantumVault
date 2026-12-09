@@ -5,3 +5,5 @@ process.env.BUCKET_NAME = 'quantumvault-test-bucket';
 process.env.AWS_REGION = process.env.AWS_REGION || 'us-east-1';
 process.env.AWS_ACCESS_KEY_ID = process.env.AWS_ACCESS_KEY_ID || 'AKIAIOSTESTKEY000000';
 process.env.AWS_SECRET_ACCESS_KEY = process.env.AWS_SECRET_ACCESS_KEY || 'test-secret-access-key';
+
+process.env.RECOVERY_STATE_TABLE = 'QuantumVault-Recovery-Test';

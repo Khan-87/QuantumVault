@@ -24,11 +24,11 @@ describe('QuantumVault CDK Backend Stack', () => {
       },
     });
 
-    // Users, files and recipient access records.
-    template.resourceCountIs('AWS::DynamoDB::Table', 3);
+    // Users, files, direct shares, folder shares, folder file keys and collaboration state.
+    template.resourceCountIs('AWS::DynamoDB::Table', 6);
     template.resourcePropertiesCountIs('AWS::DynamoDB::Table', {
       PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true },
-    }, 3);
+    }, 6);
     for (const table of Object.values(template.findResources('AWS::DynamoDB::Table'))) {
       expect(table).toMatchObject({ DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain' });
     }
@@ -36,11 +36,19 @@ describe('QuantumVault CDK Backend Stack', () => {
     // 1 API Gateway REST API
     template.resourceCountIs('AWS::ApiGateway::RestApi', 1);
 
-    // 8 application Lambda functions (auth + files).
-    template.resourceCountIs('AWS::Lambda::Function', 12);
+    // Application Lambda functions, including folder-sharing handlers.
+    template.resourceCountIs('AWS::Lambda::Function', 15);
     template.resourceCountIs('Custom::S3AutoDeleteObjects', 0);
+    template.hasResourceProperties('AWS::Events::Rule', {ScheduleExpression: 'rate(15 minutes)'});
 
     // JWT signing secret is generated at deploy time, never hard-coded.
     template.resourceCountIs('AWS::SecretsManager::Secret', 2);
   });
+  test('isolated stack uses local origin for browser and preflight requests', () => {
+    const app = new cdk.App();
+    const template = Template.fromStack(new BackendStack(app, 'Isolated', {frontendOrigin: 'http://127.0.0.1:3001'}));
+    template.hasResourceProperties('AWS::S3::Bucket', {CorsConfiguration: {CorsRules: [{AllowedOrigins: ['http://127.0.0.1:3001']}]}});
+    template.hasResourceProperties('AWS::Lambda::Function', {Environment: {Variables: {FRONTEND_ORIGIN: 'http://127.0.0.1:3001'}}});
+  });
+
 });

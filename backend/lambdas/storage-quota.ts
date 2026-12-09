@@ -10,7 +10,7 @@ export async function initializeUsage(db: DynamoDBDocumentClient, email: string,
   let total = 0;
   let cursor: Record<string, any> | undefined;
   do {
-    const page = await db.send(new ScanCommand({ TableName: process.env.FILES_TABLE, ConsistentRead: true, FilterExpression: 'ownerID = :owner', ExpressionAttributeValues: { ':owner': ownerID }, ProjectionExpression: 'fileSize', ExclusiveStartKey: cursor }));
+    const page = await db.send(new ScanCommand({ TableName: process.env.FILES_TABLE, ConsistentRead: true, FilterExpression: 'ownerID = :owner AND (attribute_not_exists(fileStatus) OR fileStatus <> :deleted)', ExpressionAttributeValues: { ':owner': ownerID, ':deleted': 'deleted' }, ProjectionExpression: 'fileSize', ExclusiveStartKey: cursor }));
     total += (page.Items || []).reduce((n, file) => n + (file.fileSize || 0), 0);
     cursor = page.LastEvaluatedKey;
   } while (cursor);

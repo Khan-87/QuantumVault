@@ -16,7 +16,7 @@ const fileTypes: Record<string, [string, string]> = {
 
 export type DetailsTarget = { kind: "file"; item: VaultFile } | { kind: "folder"; item: Folder }
 
-export function DetailsDialog({ target, email, folders, fileFolders, sharedFileIds, onClose }: { target: DetailsTarget; email: string; folders: Folder[]; fileFolders: Record<string, string>; sharedFileIds: string[]; onClose: () => void }) {
+export function DetailsDialog({ target, email, folders, fileFolders, sharedFileIds, folderSize, onClose }: { target: DetailsTarget; email: string; folders: Folder[]; fileFolders: Record<string, string>; sharedFileIds: string[]; folderSize?: number | null; onClose: () => void }) {
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") onClose() }
     window.addEventListener("keydown", closeOnEscape)
@@ -48,6 +48,7 @@ export function DetailsDialog({ target, email, folders, fileFolders, sharedFileI
     const mimeType = target.item.mimeType && target.item.mimeType !== "application/octet-stream" ? target.item.mimeType : known?.[1] || target.item.mimeType || "Unknown"
     rows.splice(rows.length - 1, 0, ["Type", type], ["Media type", mimeType], ["Size", target.item.storageSize === undefined ? "Not available" : formatBytes(target.item.storageSize)], ["Original size", formatBytes(target.item.size)])
   }
+  else rows.splice(rows.length - 1, 0, ["Size", folderSize == null ? "Unavailable" : formatBytes(folderSize)])
   return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
     <section role="dialog" aria-modal="true" aria-label={`${target.kind === "file" ? "File" : "Folder"} details`} className="max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-outline-variant bg-surface-container-low p-6 shadow-xl" onClick={event => event.stopPropagation()}>
       <div className="flex items-center justify-between gap-4"><h2 className="text-xl font-semibold">{target.kind === "file" ? "File" : "Folder"} details</h2><button type="button" aria-label="Close details" onClick={onClose} className="rounded p-1 hover:bg-surface-container"><span className="material-symbols-outlined" aria-hidden="true">close</span></button></div>

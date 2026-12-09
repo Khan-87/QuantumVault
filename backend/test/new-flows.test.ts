@@ -36,6 +36,7 @@ describe('password backup changes', () => {
 describe('encrypted organization', () => {
   it('rejects a conflicting change from another device', async () => {
     db.on(UpdateCommand).rejects(Object.assign(new Error('conflict'), { name: 'ConditionalCheckFailedException' }));
+    db.on(GetCommand).resolves({});
     const result = await call(vaultState, event('PUT', { encryptedState: 'x'.repeat(100), revision: 1 }));
     expect(result.statusCode).toBe(409);
     expect(db.commandCalls(UpdateCommand)[0].args[0].input.ConditionExpression).toContain('vaultRevision = :revision');
@@ -64,6 +65,7 @@ describe('quota migration', () => {
 
 describe('encrypted filename update', () => {
   it('only replaces metadata when ownership and the previous version match', async () => {
+    db.on(GetCommand).resolves({Item: {ownerID: ownerIdForEmail(email), fileStatus: 'uploaded'}});
     db.on(UpdateCommand).resolves({});
     const evt = { ...event('POST', { encryptedMetadata: 'x'.repeat(100), previousMetadata: 'old-ciphertext' }), pathParameters: { fileId: 'file-1' } };
     expect((await call(updateMetadata, evt)).statusCode).toBe(200);

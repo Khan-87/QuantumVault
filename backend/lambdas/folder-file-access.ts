@@ -16,12 +16,12 @@ export const handler: APIGatewayProxyHandler = async event => {
   try {
     const body = JSON.parse(event.body || '{}');
     const recipient = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-    if (!recipient || recipient.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) return reply(400, {error: 'Invalid recipient'});
+    if (!recipient || recipient === user.email.trim().toLowerCase() || recipient.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) return reply(400, {error: 'Invalid recipient'});
     const owner = ownerIdForEmail(user.email), shareId = `${owner}:${folderId}`, grantId = `${shareId}:${recipient}`;
     const {Item: file} = await db.send(new GetCommand({TableName: process.env.FILES_TABLE, Key: {fileId}, ConsistentRead: true}));
     if (!file || file.ownerID !== owner || file.fileStatus !== 'uploaded') return reply(404, {error: 'File not found'});
     if (event.httpMethod === 'DELETE') {
-      await db.send(new TransactWriteCommand({TransactItems: [{ConditionCheck: {TableName: process.env.FILES_TABLE, Key: {fileId}, ConditionExpression: 'ownerID = :owner', ExpressionAttributeValues: {':owner': owner}}}, {Delete: {TableName: process.env.FOLDER_FILE_KEYS_TABLE, Key: {fileId, grantId}}}]}));
+      await db.send(new TransactWriteCommand({TransactItems: [{ConditionCheck: {TableName: process.env.USERS_TABLE, Key: {email: user.email}, ConditionExpression: 'attribute_exists(email)'}}, {ConditionCheck: {TableName: process.env.FILES_TABLE, Key: {fileId}, ConditionExpression: 'ownerID = :owner', ExpressionAttributeValues: {':owner': owner}}}, {Delete: {TableName: process.env.FOLDER_FILE_KEYS_TABLE, Key: {fileId, grantId}}}]}));
       return reply(200, {success: true});
     }
     if (event.httpMethod !== 'POST') return reply(405, {error: 'Method not allowed'});
@@ -32,6 +32,7 @@ export const handler: APIGatewayProxyHandler = async event => {
     const {Item: account} = await db.send(new GetCommand({TableName: process.env.USERS_TABLE, Key: {email: recipient}, ConsistentRead: true, ProjectionExpression: 'kyberPublicKey'}));
     if (!account?.kyberPublicKey || account.kyberPublicKey !== body.recipientPublicKey) return reply(409, {error: 'Recipient account changed. Please try again.'});
     await db.send(new TransactWriteCommand({TransactItems: [
+      {ConditionCheck: {TableName: process.env.USERS_TABLE, Key: {email: user.email}, ConditionExpression: 'attribute_exists(email)'}},
       {ConditionCheck: {TableName: process.env.FILES_TABLE, Key: {fileId}, ConditionExpression: 'ownerID = :owner AND fileStatus = :status', ExpressionAttributeValues: {':owner': owner, ':status': 'uploaded'}}},
       {ConditionCheck: {TableName: process.env.FOLDER_SHARES_TABLE, Key: {shareId, recipient}, ConditionExpression: 'wrappedKey = :envelope AND (attribute_not_exists(expiresAt) OR expiresAt > :now)', ExpressionAttributeValues: {':envelope': share.wrappedKey, ':now': Date.now()}}},
       {ConditionCheck: {TableName: process.env.USERS_TABLE, Key: {email: recipient}, ConditionExpression: 'kyberPublicKey = :key', ExpressionAttributeValues: {':key': body.recipientPublicKey}}},

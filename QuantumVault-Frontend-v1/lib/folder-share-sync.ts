@@ -1,7 +1,7 @@
 import { loadFileFolderMap, loadFolders } from './folder-store'
 import { loadTrash } from './trash-store'
 import { folderShareMembers } from './folder-share-members'
-import { grantFolderFile, grantFolderManifest, listFolderShares, revokeFolderManifest, type FolderShareAccess } from './folder-share-api'
+import { grantFolderFile, grantFolderManifest, listFolderShares, revokeFolderManifest, type FolderShareAccess, type SharePermission } from './folder-share-api'
 import { flushVaultState, vaultStateRevision } from './vault-state'
 
 /** Prepare a snapshot only from the organization revision saved by this session. */
@@ -13,9 +13,9 @@ async function snapshot(email: string, folderId: string) {
   return { revision, manifest: folderShareMembers(folderId, loadFolders(email), map) }
 }
 
-async function publish(token: string, email: string, folderId: string, recipient: string, expiresAt?: number, previousWrappedKey?: string) {
+async function publish(token: string, email: string, folderId: string, recipient: string, expiresAt?: number, previousWrappedKey?: string, permission?: SharePermission) {
   const { revision, manifest } = await snapshot(email, folderId)
-  const envelope = await grantFolderManifest(token, folderId, recipient, manifest, expiresAt, previousWrappedKey, revision)
+  const envelope = await grantFolderManifest(token, folderId, recipient, manifest, expiresAt, previousWrappedKey, revision, permission)
   try {
     for (const id of manifest.fileIds) await grantFolderFile(token, folderId, id, recipient, envelope)
   } catch (error) {
@@ -41,7 +41,11 @@ export async function synchronizeFolderShares(token: string, email: string): Pro
     const shares: FolderShareAccess[] = await listFolderShares(token, folder.id)
     for (const share of shares) {
       if (share.expiresAt && share.expiresAt <= Date.now()) continue
-      await publish(token, email, folder.id, share.recipient, share.expiresAt, share.wrappedKey)
+      // Editing is no longer offered; retain download access for older edit shares.
+      const permission = share.permissionVersion === 2
+        ? share.permission === 'edit_download' ? 'view_download' : share.permission
+        : undefined
+      await publish(token, email, folder.id, share.recipient, share.expiresAt, share.wrappedKey, permission)
     }
   }
 }

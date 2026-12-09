@@ -1,12 +1,25 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { decryptFile, deriveDeterministicUUID, deserializeWrappedKey, encryptFile, encryptMetadata, generateIdentity, serializeWrappedKey, uint8ToBase64, unwrapDek, wrapDekForRecipient, zeroFill } from './crypto'
 import { clearSessionPrivateKey, setSessionPrivateKey } from './session-keys'
-import { fetchFolderFileRecord, fetchReceivedFolderManifests, grantFolderManifest, grantFolderFile, revokeFolderFile } from './folder-share-api'
+import { fetchFolderFileRecord, fetchReceivedFolderManifests, fetchSentFolderIds, grantFolderManifest, grantFolderFile, revokeFolderFile } from './folder-share-api'
 import { getDecryptedFileBuffer } from './api'
 
 vi.mock('./vault-state', () => ({ flushVaultState: vi.fn().mockResolvedValue(undefined), vaultStateRevision: () => 3 }))
 
 afterEach(() => { clearSessionPrivateKey(); vi.restoreAllMocks() })
+it('lists owned folders with at least one active recipient', async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    const id = String(input).split('/').pop()
+    const shares = id === 'active' ? [{recipient: 'a@example.com'}, {recipient: 'b@example.com', expiresAt: Date.now() - 1000}]
+      : id === 'expired' ? [{recipient: 'a@example.com', expiresAt: Date.now() - 1000}] : []
+    return new Response(JSON.stringify({shares}))
+  })
+  expect(await fetchSentFolderIds('token', [{id: 'active'}, {id: 'expired'}, {id: 'private'}])).toEqual(['active'])
+})
+it('reports an error instead of silently hiding folders when access lookup fails', async () => {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', {status: 500}))
+  await expect(fetchSentFolderIds('token', [{id: 'active'}])).rejects.toThrow()
+})
 it('sends an encrypted manifest that the intended recipient can open', async () => {
   const recipient = await generateIdentity(), folderId = crypto.randomUUID()
   const folder = { id: folderId, name: 'Private folder', color: 'cyan' as const, createdAt: '2026-01-01', updatedAt: '2026-01-01' }

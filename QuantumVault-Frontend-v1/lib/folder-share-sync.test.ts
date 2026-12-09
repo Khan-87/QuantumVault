@@ -32,7 +32,7 @@ describe('folder sharing synchronization', () => {
   it('updates nested files, excludes moved and trashed files, and checks the previous share', async () => {
     state.map.one = 'other'; state.map.newFile = 'nested'; state.trash = [{id: 'two'}]; state.revision = 4
     await synchronizeFolderShares('token', 'owner@example.com')
-    expect(grantFolderManifest).toHaveBeenCalledWith('token', 'root', 'recipient@example.com', expect.objectContaining({fileIds: ['newFile'], fileFolders: {newFile: 'nested'}}), undefined, 'old-envelope', 4)
+    expect(grantFolderManifest).toHaveBeenCalledWith('token', 'root', 'recipient@example.com', expect.objectContaining({fileIds: ['newFile'], fileFolders: {newFile: 'nested'}}), undefined, 'old-envelope', 4, undefined)
     expect(grantFolderFile).toHaveBeenCalledTimes(1)
     expect(grantFolderFile).toHaveBeenCalledWith('token', 'root', 'newFile', 'recipient@example.com', 'new-envelope')
   })
@@ -45,5 +45,21 @@ describe('folder sharing synchronization', () => {
     state.failFile = true
     await expect(synchronizeFolderShares('token', 'owner@example.com')).rejects.toThrow('Grant failed')
     expect(revokeFolderManifest).not.toHaveBeenCalled()
+  })
+  it('preserves a versioned permission during automatic updates', async () => {
+    state.shares = {root: [{recipient: 'recipient@example.com', wrappedKey: 'old-envelope', permission: 'view', permissionVersion: 2} as any]}
+    await synchronizeFolderShares('token', 'owner@example.com')
+    expect(grantFolderManifest).toHaveBeenCalledWith('token', 'root', 'recipient@example.com', expect.anything(), undefined, 'old-envelope', 1, 'view')
+  })
+  it('updates older edit shares to the supported view and download permission', async () => {
+    state.shares = {root: [{recipient: 'recipient@example.com', wrappedKey: 'old-envelope', permission: 'edit_download', permissionVersion: 2} as any]}
+    await synchronizeFolderShares('token', 'owner@example.com')
+    expect(grantFolderManifest).toHaveBeenCalledWith('token', 'root', 'recipient@example.com', expect.anything(), undefined, 'old-envelope', 1, 'view_download')
+  })
+  it('does not renew an expired folder share', async () => {
+    state.shares = {root: [{recipient: 'recipient@example.com', wrappedKey: 'old-envelope', expiresAt: Date.now() - 1000}]}
+    await synchronizeFolderShares('token', 'owner@example.com')
+    expect(grantFolderManifest).not.toHaveBeenCalled()
+    expect(grantFolderFile).not.toHaveBeenCalled()
   })
 })

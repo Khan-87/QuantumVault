@@ -5,6 +5,8 @@ import { createPortal } from "react-dom"
 import { type DetailsTarget } from "@/components/details-dialog"
 import { cn } from "@/lib/utils"
 import { formatBytes, type VaultFile } from "@/lib/mock-data"
+import { folderSizes } from "@/lib/folder-size"
+import { loadTrash } from "@/lib/trash-store"
 import {
   type Folder,
   loadFolders,
@@ -110,6 +112,8 @@ export function FileTable({
   // Folders and mapping from store
   const folders = loadFolders(userEmail)
   const fileFolderMap = loadFileFolderMap(userEmail)
+  const trashIds = new Set(loadTrash(userEmail).map(file => file.id))
+  const sizesByFolder = folderSizes(folders, Object.fromEntries(Object.entries(fileFolderMap).filter(([id]) => !trashIds.has(id))), Object.fromEntries(files.map(file => [file.id, file.size])))
 
   const currentFolder = folders.find((f) => f.id === currentFolderId)
   const breadcrumbs: Folder[] = []
@@ -376,7 +380,7 @@ export function FileTable({
                       </span>
                     </td>
                     <td className="py-2.5 px-4 tabular-nums">
-                      <span className="font-mono text-mono-sm text-on-surface-variant">—</span>
+                      <span className="font-mono text-mono-sm text-on-surface-variant">{sizesByFolder[folder.id] == null ? "Unavailable" : formatBytes(sizesByFolder[folder.id]!)}</span>
                     </td>
                     <td className="whitespace-nowrap py-2.5 px-3 text-right relative">
                       <button type="button" aria-label={starred.includes(`folder:${folder.id}`) ? `Remove ${folder.name} from starred` : `Add ${folder.name} to starred`} title={starred.includes(`folder:${folder.id}`) ? "Remove from starred" : "Add to starred"} aria-pressed={starred.includes(`folder:${folder.id}`)} onClick={event => {event.stopPropagation(); onToggleStar(`folder:${folder.id}`)}} className="rounded p-1 text-secondary hover:bg-surface-container-high"><span aria-hidden="true" className="material-symbols-outlined" style={{fontSize: "18px", fontVariationSettings: starred.includes(`folder:${folder.id}`) ? "'FILL' 1" : "'FILL' 0"}}>star</span></button>
@@ -583,7 +587,7 @@ export function FileTable({
             <div className="absolute left-2 top-2 z-10 rounded bg-surface-container-low/90 p-1"><input type="checkbox" aria-label={`Select folder ${folder.name}`} checked={selectedFolders.includes(folder.id)} onClick={event => event.stopPropagation()} onChange={() => setSelectedFolders(current => current.includes(folder.id) ? current.filter(id => id !== folder.id) : [...current, folder.id])} /></div>
             <div className="absolute right-2 top-2 z-10 flex items-center rounded bg-surface-container-low/90"><button type="button" aria-label={starred.includes(`folder:${folder.id}`) ? `Remove ${folder.name} from starred` : `Add ${folder.name} to starred`} title={starred.includes(`folder:${folder.id}`) ? "Remove from starred" : "Add to starred"} aria-pressed={starred.includes(`folder:${folder.id}`)} onClick={event => {event.stopPropagation(); onToggleStar(`folder:${folder.id}`)}} className="rounded p-1 text-secondary"><span aria-hidden="true" className="material-symbols-outlined" style={{fontSize: "20px", fontVariationSettings: starred.includes(`folder:${folder.id}`) ? "'FILL' 1" : "'FILL' 0"}}>star</span></button><button type="button" aria-label={`Options for folder ${folder.name}`} aria-expanded={activeMenuId === folder.id} onClick={event => toggleMenu(event, folder.id, 176, 165)} className="rounded p-1 text-on-surface-variant hover:text-secondary"><span aria-hidden="true" className="material-symbols-outlined">more_vert</span></button></div>
             <div className="flex aspect-[4/3] items-center justify-center bg-surface-container"><span className="material-symbols-outlined text-secondary" style={{fontSize: "56px", fontVariationSettings: "'FILL' 1"}} aria-hidden="true">folder</span></div>
-            <div className="truncate border-t border-outline-variant px-4 py-3 text-center text-sm font-medium" title={folder.name}>{folder.name}</div>
+            <div className="border-t border-outline-variant px-4 py-3 text-center text-sm font-medium"><div className="truncate" title={folder.name}>{folder.name}</div><div className="mt-1 text-xs font-normal text-on-surface-variant">{sizesByFolder[folder.id] == null ? "Unavailable" : formatBytes(sizesByFolder[folder.id]!)}</div></div>
             {activeMenuId === folder.id && createPortal(<><div className="fixed inset-0 z-30" onClick={event => {event.stopPropagation(); setActiveMenuId(null)}} /><div style={menuPosition} className="qv-menu fixed overflow-y-auto z-40 w-44 rounded-lg border border-outline-variant bg-surface-container-high p-1 text-left shadow-xl" onClick={event => event.stopPropagation()}><button type="button" className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setActiveMenuId(null); onDetails({kind: "folder", item: folder})}}><span aria-hidden="true" className="material-symbols-outlined mr-2 align-middle text-secondary" style={{fontSize: "16px"}}>info</span>Details</button><button className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setActiveMenuId(null); setCurrentFolderId(folder.id)}}><span aria-hidden="true" className="material-symbols-outlined text-secondary">folder_open</span>Open folder</button><button className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setActiveMenuId(null); onShareFolder(folder.id)}}><span aria-hidden="true" className="material-symbols-outlined text-secondary">share</span>Share</button><button className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setActiveMenuId(null); setRenameTarget({id: folder.id, name: folder.name, isFolder: true})}}><span aria-hidden="true" className="material-symbols-outlined text-secondary">edit</span>Rename</button><button className="block w-full rounded px-3 py-2 text-left text-sm text-error hover:bg-surface-container" onClick={() => {setActiveMenuId(null); deleteFolder(userEmail, folder.id); onRefresh()}}><span aria-hidden="true" className="material-symbols-outlined text-secondary">delete</span>Delete folder</button></div></>, document.body)}
           </div>)}
           {visibleFiles.map(file => <div key={file.id} onClick={() => setSelectedId(file.id)} onDoubleClick={event => previewOnDoubleClick(event, file)} className={cn("group relative overflow-hidden rounded-xl border bg-surface-container-low transition-colors", selectedFiles.includes(file.id) ? "border-secondary" : "border-outline-variant")}>

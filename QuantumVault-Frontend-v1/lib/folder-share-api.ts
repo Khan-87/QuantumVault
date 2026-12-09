@@ -5,6 +5,7 @@ import { type Folder } from './folder-store'
 import { deriveDeterministicUUID } from './crypto'
 import { resolveSessionFileRecords, type FileRecord } from './api'
 import { flushVaultState, vaultStateRevision } from './vault-state'
+import type { SharePermission } from './share-permissions'
 
 const apiUrl = process.env.NEXT_PUBLIC_API_URL || ''
 export interface SharedFolderManifest {
@@ -13,15 +14,18 @@ export interface SharedFolderManifest {
   /** Folder locations are encrypted inside the manifest along with the names. */
   fileFolders?: Record<string, string>
 }
-export interface ReceivedFolderShare { folderId: string; ownerEmail: string; expiresAt?: number; manifest: SharedFolderManifest }
+export type { SharePermission } from './share-permissions'
+export interface ReceivedFolderShare { folderId: string; ownerEmail: string; expiresAt?: number; manifest: SharedFolderManifest; permission?: SharePermission; permissionVersion?: 2 }
 export interface SharedFolderRecord {
   folderId: string
   ownerEmail: string
   wrappedKey: string
   manifest: EncryptedFolderManifest
   expiresAt?: number
+  permission?: SharePermission
+  permissionVersion?: 2
 }
-export interface FolderShareAccess { recipient: string; expiresAt?: number; wrappedKey: string }
+export interface FolderShareAccess { recipient: string; expiresAt?: number; wrappedKey: string; permission?: SharePermission; permissionVersion?: 2 }
 
 async function request<T>(token: string, path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`${apiUrl}${path}`, { ...options, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...options.headers } })
@@ -34,7 +38,7 @@ async function request<T>(token: string, path: string, options: RequestInit = {}
 }
 
 /** Encrypt and send only this folder manifest and key envelope to the service. */
-export async function grantFolderManifest(token: string, folderId: string, recipientEmail: string, manifest: SharedFolderManifest, expiresAt?: number, previousWrappedKey?: string, expectedRevision?: number): Promise<string> {
+export async function grantFolderManifest(token: string, folderId: string, recipientEmail: string, manifest: SharedFolderManifest, expiresAt?: number, previousWrappedKey?: string, expectedRevision?: number, permission?: SharePermission): Promise<string> {
   await flushVaultState()
   const vaultRevision = vaultStateRevision()
   if (expectedRevision !== undefined && vaultRevision !== expectedRevision) throw new Error('Folders changed. Please retry.')
@@ -48,7 +52,7 @@ export async function grantFolderManifest(token: string, folderId: string, recip
     ])
     await request(token, `folder-shares/${encodeURIComponent(folderId)}`, {
       method: 'POST',
-      body: JSON.stringify({ email, expiresAt, recipientPublicKey: recipient.publicKey, wrappedKey, manifest: encrypted, vaultRevision, previousWrappedKey }),
+      body: JSON.stringify({ email, expiresAt, recipientPublicKey: recipient.publicKey, wrappedKey, manifest: encrypted, vaultRevision, previousWrappedKey, ...(permission ? {permission, permissionVersion: 2} : {}) }),
     })
     return wrappedKey
   } finally { zeroFill(folderKey) }
@@ -60,7 +64,7 @@ export async function fetchReceivedFolderManifests(token: string): Promise<Recei
     const key = await unwrapFolderShareKey(share.folderId, share.wrappedKey, sessionPrivateKey())
     try {
       const manifest = await decryptFolderManifest<SharedFolderManifest>(share.folderId, key, share.manifest)
-      return { folderId: share.folderId, ownerEmail: share.ownerEmail, expiresAt: share.expiresAt, manifest }
+      return { folderId: share.folderId, ownerEmail: share.ownerEmail, expiresAt: share.expiresAt, permission: share.permission, permissionVersion: share.permissionVersion, manifest }
     } finally { zeroFill(key) }
   }))
 }
@@ -82,6 +86,16 @@ export async function revokeFolderManifest(token: string, folderId: string, emai
 export async function listFolderShares(token: string, folderId: string): Promise<FolderShareAccess[]> {
   const result = await request<{ shares: FolderShareAccess[] }>(token, `folder-shares/${encodeURIComponent(folderId)}`)
   return result.shares
+}
+
+/** Folder names remain in the owner's encrypted vault; check access for those folders only. */
+export async function fetchSentFolderIds(token: string, folders: Pick<Folder, 'id'>[]): Promise<string[]> {
+  const now = Date.now()
+  const results = await Promise.all(folders.map(async folder => ({
+    id: folder.id,
+    shares: await listFolderShares(token, folder.id),
+  })))
+  return results.filter(({ shares }) => shares.some(share => share.expiresAt == null || share.expiresAt > now)).map(({ id }) => id)
 }
 
 /** Give one folder recipient access to a file without sending its plaintext key. */

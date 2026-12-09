@@ -13,6 +13,7 @@ import {
   MAX_FILE_SIZE,
   deriveWrappingKey, createPrivateKeyBackup, restorePrivateKey, DEFAULT_ARGON2_PARAMS,
 } from './crypto';
+import type { SharePermission } from './share-permissions';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
 // The local preview proxies this one storage bucket to avoid browser CORS errors.
@@ -39,13 +40,13 @@ export interface FileRecord {
   s3CiphertextKey?: string;
   s3WrappedKeyRef?: string;
   iv?: string; // base64-encoded AES-GCM IV (legacy)
-  fileStatus: 'pending' | 'uploaded';
+  fileStatus: 'pending' | 'uploaded' | 'deleting';
   uploadTimestamp: string;
   modifiedAt?: string;
   lastAccessedAt?: string;
 }
 
-export interface SharedFile extends FileRecord { ownerEmail: string; permission: 'view'; expiresAt?: number }
+export interface SharedFile extends FileRecord { ownerEmail: string; permission: SharePermission; permissionVersion?: number; expiresAt?: number }
 export interface ShareAccess { recipient: string; permission: 'view'; expiresAt?: number }
 
 async function shareRequest(token: string, path: string, options: RequestInit = {}) {
@@ -237,7 +238,9 @@ export async function uploadEncryptedFile(
   ownerId: string,
   vaultKey?: CryptoKey,
   onProgress?: ProgressCallback,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  confirmInFolder?: (fileId: string) => Promise<void>,
+  prepareFolder?: (fileId: string) => Promise<void>
 ): Promise<FileRecord> {
   const fileId = crypto.randomUUID();
   const checkCancelled = () => { if (signal?.aborted) throw new DOMException('Upload cancelled', 'AbortError'); };
@@ -281,6 +284,9 @@ export async function uploadEncryptedFile(
   if (onProgress) onProgress(40, 'Uploading');
   const wrappedKeyString = serializeWrappedKey(wrappedKey);
 
+  // Persist the encrypted destination before creating a recoverable upload.
+  await prepareFolder?.(fileId);
+  checkCancelled();
   const res = await fetch(`${API_URL}files`, {
     method: 'POST',
     headers: getAuthHeader(token),
@@ -344,6 +350,9 @@ export async function uploadEncryptedFile(
 
   // 5. POST /files/{fileId}/confirm. An ambiguous response must not delete
   // a file that may already have been successfully confirmed.
+  if (confirmInFolder) {
+    await confirmInFolder(fileId);
+  } else {
   const confirmRes = await fetch(`${API_URL}files/${fileId}/confirm`, {
     method: 'POST',
     headers: getAuthHeader(token),
@@ -358,6 +367,8 @@ export async function uploadEncryptedFile(
       // Keep the generic message.
     }
     throw new Error(message);
+  }
+
   }
 
   if (onProgress) onProgress(100, 'Done');
@@ -544,7 +555,7 @@ export async function changePassword(token: string, email: string, currentPasswo
 
 export async function renameEncryptedFile(token: string, fileId: string, name: string, privateKey: Uint8Array, ownerId: string): Promise<void> {
   if (!name.trim() || name.length > 255) throw new Error('Use a filename between 1 and 255 characters');
-  const response = await fetch(`${API_URL}files/${fileId}/download`, { headers: getAuthHeader(token) });
+  const response = await fetch(`${API_URL}files/${encodeURIComponent(fileId)}/download`, { headers: getAuthHeader(token) });
   if (!response.ok) throw new Error('Could not load file metadata');
   const record = await response.json();
   const dek = await unwrapDek(privateKey, deserializeWrappedKey(record.wrappedKey), fileId);
@@ -553,7 +564,7 @@ export async function renameEncryptedFile(token: string, fileId: string, name: s
     metadata.fileName = name.trim();
     metadata.modifiedAt = new Date().toISOString();
     const encryptedMetadata = await encryptMetadata(metadata, dek, fileId, ownerId);
-    const updated = await fetch(`${API_URL}files/${fileId}/metadata`, {
+    const updated = await fetch(`${API_URL}files/${encodeURIComponent(fileId)}/metadata`, {
       method: 'POST', headers: getAuthHeader(token),
       body: JSON.stringify({ encryptedMetadata, previousMetadata: record.encryptedMetadata }),
     });

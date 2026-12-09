@@ -7,14 +7,18 @@ import { passwordPolicyError } from "@/lib/password-policy"
 
 export function LoginView({
   onSignIn,
+  initialMode = "signin",
+  onBack,
 }: {
+  initialMode?: "signin" | "signup"
+  onBack?: () => void
   onSignIn: (
     token: string,
     email: string,
     kyberPublicKey: Uint8Array
   ) => void
 }) {
-  const [isRegistering, setIsRegistering] = useState(false)
+  const [isRegistering, setIsRegistering] = useState(initialMode === "signup")
   const [firstName, setFirstName] = useState("")
   const [lastName, setLastName] = useState("")
   const [email, setEmail] = useState("")
@@ -68,6 +72,7 @@ export function LoginView({
   return (
     <main className="flex min-h-screen items-center justify-center bg-surface px-4 py-8">
       <div className="w-full max-w-md">
+        {onBack && <button type="button" onClick={onBack} className="mb-4 text-sm text-secondary hover:underline">← Back to home</button>}
         <div className="mb-8 flex flex-col items-center text-center">
           <div className="flex size-12 items-center justify-center rounded-xl bg-primary/20 border border-primary/40 text-secondary mb-3">
             <span

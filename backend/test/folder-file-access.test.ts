@@ -21,12 +21,14 @@ it('checks owner, folder share and recipient key in the write transaction', asyn
   db.on(TransactWriteCommand).resolves({});
   expect((await invoke(grant, grantEvent('POST'))).statusCode).toBe(200);
   const transaction = db.commandCalls(TransactWriteCommand)[0].args[0].input.TransactItems!;
-  expect(transaction).toHaveLength(4);
-  expect(transaction[3].Put?.Item?.shareKeyDigest).toBe(createHash('sha256').update(share.wrappedKey).digest('hex'));
+  expect(transaction).toHaveLength(5);
+  expect(transaction[0].ConditionCheck?.ConditionExpression).toContain('attribute_exists(email)');
+  expect(transaction[4].Put?.Item?.shareKeyDigest).toBe(createHash('sha256').update(share.wrappedKey).digest('hex'));
 });
 it('does not let a non-owner grant a file key', async () => {
   db.on(GetCommand).resolves({Item: file});
-  expect((await invoke(grant, grantEvent('POST', recipientToken))).statusCode).toBe(404);
+  const strangerToken = signJwt({email: 'stranger@example.com'}, process.env.JWT_SECRET!);
+  expect((await invoke(grant, grantEvent('POST', strangerToken))).statusCode).toBe(404);
   expect(db.commandCalls(TransactWriteCommand)).toHaveLength(0);
 });
 it('does not attach a file key to a folder grant that has since changed', async () => {

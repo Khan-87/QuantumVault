@@ -22,7 +22,9 @@ export const handler: APIGatewayProxyHandler = async event => {
     }));
     return reply(200, { revision: revision + 1 });
   } catch (error: any) {
-    if (error?.name === 'ConditionalCheckFailedException') return reply(409, { error: 'Vault organization changed on another device. Sign in again to reload before making further changes.' });
+    if (error?.name === 'ConditionalCheckFailedException') {
+      return reply(409, { error: 'Vault organization changed on another device. Sign in again to reload before making further changes.' });
+    }
     return reply(error instanceof SyntaxError ? 400 : 500, { error: 'Could not save vault organization' });
   }
 };

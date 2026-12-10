@@ -7,12 +7,17 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as path from 'path';
+import * as events from 'aws-cdk-lib/aws-events';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as targets from 'aws-cdk-lib/aws-events-targets';
 
+export interface BackendStackProps extends cdk.StackProps {
+  frontendOrigin?: string;
+}
 export class BackendStack extends cdk.Stack {
-  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+  constructor(scope: Construct, id: string, props?: BackendStackProps) {
     super(scope, id, props);
-    const frontendOrigin = 'https://quantumvault0.netlify.app';
+    const frontendOrigin = props?.frontendOrigin || 'https://quantumvault0.netlify.app';
     const verificationSender = new cdk.CfnParameter(this, 'VerificationSenderEmail', {
       type: 'String', description: 'Gmail address used to send verification codes',
       allowedPattern: '^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$',
@@ -38,7 +43,7 @@ export class BackendStack extends cdk.Stack {
             s3.HttpMethods.DELETE,
             s3.HttpMethods.HEAD,
           ],
-          allowedOrigins: ['https://quantumvault0.netlify.app'],
+          allowedOrigins: [frontendOrigin],
           allowedHeaders: ['*'],
           exposedHeaders: ['ETag'],
         },
@@ -114,6 +119,7 @@ export class BackendStack extends cdk.Stack {
     const enumerationSecret = new secretsmanager.Secret(this, 'EnumerationSecret', { generateSecretString: { passwordLength: 48, excludePunctuation: true } });
 
     const environment = {
+      FRONTEND_ORIGIN: frontendOrigin,
       USERS_TABLE: usersTable.tableName,
       FILES_TABLE: filesTable.tableName,
       SHARES_TABLE: sharesTable.tableName,
@@ -137,7 +143,7 @@ export class BackendStack extends cdk.Stack {
       entry: path.join(__dirname, '../lambdas/get-salt.ts'),
       handler: 'handler',
       runtime: lambda.Runtime.NODEJS_24_X,
-      environment: { USERS_TABLE: usersTable.tableName, ENUMERATION_SECRET: enumerationSecret.secretValue.unsafeUnwrap() },
+      environment: { FRONTEND_ORIGIN: frontendOrigin, USERS_TABLE: usersTable.tableName, ENUMERATION_SECRET: enumerationSecret.secretValue.unsafeUnwrap() },
       bundling,
       depsLockFilePath,
     });
@@ -258,6 +264,7 @@ export class BackendStack extends cdk.Stack {
     usersTable.grantReadWriteData(vaultStateLambda);
     usersTable.grantReadWriteData(changePasswordLambda);
     filesTable.grantWriteData(updateMetadataLambda);
+    filesTable.grantReadData(updateMetadataLambda);
 
     // ─── 5. Grant Permissions ───────────────────────────────────────────────
     usersTable.grantReadData(getSaltLambda);
@@ -267,6 +274,7 @@ export class BackendStack extends cdk.Stack {
     filesTable.grantReadWriteData(getUploadUrlLambda);
     filesTable.grantReadData(listFilesLambda);
     filesTable.grantReadWriteData(confirmUploadLambda);
+    usersTable.grantReadWriteData(confirmUploadLambda);
     filesTable.grantReadData(getDownloadUrlLambda);
 
     usersTable.grantReadWriteData(getUploadUrlLambda);
@@ -278,13 +286,38 @@ export class BackendStack extends cdk.Stack {
 
     filesTable.grantReadWriteData(deleteFileLambda);
     storageBucket.grantReadWrite(deleteFileLambda);
+    const recoveryStateTable = new dynamodb.Table(this, 'FileRecoveryState', {
+      partitionKey: {name: 'jobId', type: dynamodb.AttributeType.STRING},
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      pointInTimeRecoverySpecification: {pointInTimeRecoveryEnabled: true},
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+    const recoveryLambda = new NodejsFunction(this, 'RecoverFileDeletionsHandler', {
+      entry: path.join(__dirname, '../lambdas/recover-file-deletions.ts'),
+      handler: 'handler', runtime: lambda.Runtime.NODEJS_24_X, environment: {...environment, RECOVERY_STATE_TABLE: recoveryStateTable.tableName}, bundling, depsLockFilePath,
+      timeout: cdk.Duration.minutes(15), reservedConcurrentExecutions: 1,
+    });
+    recoveryStateTable.grantReadWriteData(recoveryLambda);
+    filesTable.grantReadWriteData(recoveryLambda);
+    usersTable.grantReadWriteData(recoveryLambda);
+    storageBucket.grantReadWrite(recoveryLambda);
+    // S3 reports a missing key as 403 without ListBucket.
+    for (const fn of [deleteFileLambda, recoveryLambda]) {
+      storageBucket.grantDelete(fn);
+      fn.addToRolePolicy(new iam.PolicyStatement({actions: ['s3:ListBucket'], resources: [storageBucket.bucketArn]}));
+    }
+    const recoveryRule = new events.Rule(this, 'RecoverFileDeletionsSchedule', {
+      schedule: events.Schedule.rate(cdk.Duration.minutes(15)),
+      targets: [new targets.LambdaFunction(recoveryLambda)],
+    });
+
 
     // ─── 6. API Gateway ────────────────────────────────────────────────────
     const api = new apigateway.RestApi(this, 'QuantumVaultApi', {
       restApiName: 'QuantumVault Security API',
       deployOptions: { throttlingRateLimit: 20, throttlingBurstLimit: 40 },
       defaultCorsPreflightOptions: {
-        allowOrigins: ['https://quantumvault0.netlify.app'],
+        allowOrigins: [frontendOrigin],
         allowMethods: apigateway.Cors.ALL_METHODS,
         allowHeaders: apigateway.Cors.DEFAULT_HEADERS,
       },
@@ -338,6 +371,12 @@ export class BackendStack extends cdk.Stack {
     files.addResource('delete').addMethod('POST', new apigateway.LambdaIntegration(deleteFileLambda));
 
     // ─── Stack Outputs ──────────────────────────────────────────────────────
+    if (props?.frontendOrigin === 'http://127.0.0.1:3001') {
+      new cdk.CfnOutput(this, 'RecoveryFunction', {value: recoveryLambda.functionName});
+      new cdk.CfnOutput(this, 'RecoverySchedule', {value: recoveryRule.ruleName});
+      new cdk.CfnOutput(this, 'RecoveryCheckpointTable', {value: recoveryStateTable.tableName});
+    }
+
     new cdk.CfnOutput(this, 'ApiUrl', {
       value: api.url,
       description: 'The URL of the API Gateway',

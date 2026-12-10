@@ -1,7 +1,7 @@
 "use client"
 
 import { loadProfile, saveProfile } from "@/lib/profile"
-import { flushVaultState, readVaultValue, writeVaultValue } from "@/lib/vault-state"
+import { confirmUploadInVault, flushVaultState, readVaultValue, writeVaultValue } from "@/lib/vault-state"
 import { useMemo, useState, useEffect, useRef, useCallback } from "react"
 import { Sidebar, type NavView } from "@/components/sidebar"
 import { Topbar } from "@/components/topbar"
@@ -472,17 +472,28 @@ export function Dashboard({
           displayName={[profile.firstName, profile.lastName].filter(Boolean).join(" ")}
           onOpenSidebar={() => setSidebarOpen(true)} onNavigate={setView} onSignOut={signOutSafely} searchResults={searchResults} showSearchResults={view === "home"} onSelectResult={selectSearchResult} />
 
-        <main className="flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 py-6 lg:px-8">
+        <main className="flex w-full min-w-0 flex-1 flex-col gap-6 px-4 py-6 lg:px-8">
+          {files.some(file => file.status === "processing") && <section aria-label="Interrupted uploads" className="rounded-xl border border-outline-variant bg-surface-container-low p-4">
+            <h2 className="font-semibold">Uploads to finish</h2>
+            <p className="text-sm text-on-surface-variant">Finish an interrupted upload, or remove it and upload the file again if it did not finish transferring.</p>
+            {files.filter(file => file.status === "processing").map(file => <div key={file.id} className="flex items-center gap-3 py-2">
+              <span className="min-w-0 flex-1 truncate">{file.name}</span>
+              <button className="text-sm text-primary" onClick={async () => {try {await confirmUploadInVault(file.id, () => {}); await handleRefresh(); showToast("Upload finished.")} catch (error) {showToast(error instanceof Error ? error.message : "Could not finish upload. Reload and retry.")}}}>Finish upload</button>
+              <button className="text-sm text-error" onClick={async () => {try {await deleteFile(session.token, file.id); await handleRefresh(); showToast("Incomplete upload removed.")} catch {showToast("Could not remove upload. Please retry.")}}}>Remove incomplete upload</button>
+            </div>)}
+          </section>}
           <div>
             <UploadArea hideDropZone={view !== "all-files" && view !== "home"} onUpload={handleRefresh} fileInputRef={fileInputRef} folderInputRef={folderInputRef} uploadFile={async (file, onProgress, signal) => {
-              const record = await uploadEncryptedFile(session.token, file, session.kyberPublicKey, ownerId, session.vaultKey, onProgress, signal)
+              const record = await uploadEncryptedFile(session.token, file, session.kyberPublicKey, ownerId, session.vaultKey, onProgress, signal, fileId => confirmUploadInVault(fileId, () => {}), async fileId => {
               const parts = file.webkitRelativePath.split("/").slice(0, -1).filter(Boolean)
               let parent: string | null = view === "all-files" ? currentFolderId : null
               for (const name of parts) {
                 const match = loadFolders(session.email).find(folder => folder.name === name && (folder.parentId ?? null) === parent)
                 parent = match?.id ?? createFolder(session.email, name, "cyan", parent).id
               }
-              if (parent) assignFileToFolder(session.email, record.fileId, parent)
+              assignFileToFolder(session.email, fileId, parent)
+              await flushVaultState()
+              })
               showToast(`Uploaded "${file.name}".`)
               return record
             }} />

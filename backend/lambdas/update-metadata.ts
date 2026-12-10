@@ -11,15 +11,16 @@ export const handler: APIGatewayProxyHandler = async event => {
     const { encryptedMetadata, previousMetadata } = JSON.parse(event.body || '{}');
     const fileId = event.pathParameters?.fileId;
     if (!fileId || typeof encryptedMetadata !== 'string' || encryptedMetadata.length < 40 || encryptedMetadata.length > 32768 || typeof previousMetadata !== 'string') return reply(400, { error: 'Invalid metadata' });
+    const actor = ownerIdForEmail(user.email);
     await db.send(new UpdateCommand({
       TableName: process.env.FILES_TABLE, Key: { fileId },
       UpdateExpression: 'SET encryptedMetadata = :metadata',
       ConditionExpression: 'ownerID = :owner AND encryptedMetadata = :previous AND fileStatus = :uploaded',
-      ExpressionAttributeValues: { ':owner': ownerIdForEmail(user.email), ':metadata': encryptedMetadata, ':previous': previousMetadata, ':uploaded': 'uploaded' },
+      ExpressionAttributeValues: { ':owner': actor, ':metadata': encryptedMetadata, ':previous': previousMetadata, ':uploaded': 'uploaded' },
     }));
     return reply(200, { success: true });
   } catch (error: any) {
-    if (error?.name === 'ConditionalCheckFailedException') return reply(409, { error: 'File changed or is unavailable. Refresh before retrying.' });
+    if (error?.name === 'ConditionalCheckFailedException') return reply(409, { error: 'File or access changed. Refresh before retrying.' });
     return reply(error instanceof SyntaxError ? 400 : 500, { error: 'Could not update metadata' });
   }
 };

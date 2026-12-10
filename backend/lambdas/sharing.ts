@@ -2,6 +2,7 @@ import { APIGatewayProxyHandler } from 'aws-lambda';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, PutCommand, DeleteCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { CORS_HEADERS, ownerIdForEmail, verifyJwt } from './auth-utils';
+import { permissionAllows } from './share-permissions';
 
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const reply = (statusCode: number, body: object) => ({ statusCode, headers: CORS_HEADERS, body: JSON.stringify(body) });
@@ -31,11 +32,11 @@ export const handler: APIGatewayProxyHandler = async event => {
       } while (cursor);
       const shares = await Promise.all(items.filter(item => !item.expiresAt || item.expiresAt > Date.now()).map(async item => {
         const current = await db.send(new GetCommand({ TableName: process.env.SHARES_TABLE, Key: { fileId: item.fileId, recipient: email }, ConsistentRead: true }));
-        if (!current.Item || current.Item.permission !== 'view' || (current.Item.expiresAt && current.Item.expiresAt <= Date.now())) return null;
+        if (!current.Item || typeof current.Item.permission !== 'string' || !permissionAllows(current.Item, 'preview')) return null;
         item = current.Item;
         const file = await db.send(new GetCommand({ TableName: process.env.FILES_TABLE, Key: { fileId: item.fileId }, ConsistentRead: true }));
         if (!file.Item || file.Item.ownerID !== ownerIdForEmail(item.ownerEmail) || file.Item.fileStatus !== 'uploaded') return null;
-        return { fileId: item.fileId, ownerEmail: item.ownerEmail, permission: item.permission, expiresAt: item.expiresAt, wrappedKey: item.wrappedKey, encryptedMetadata: file.Item.encryptedMetadata, fileSize: file.Item.fileSize, fileStatus: file.Item.fileStatus, uploadTimestamp: file.Item.uploadTimestamp };
+        return { fileId: item.fileId, ownerEmail: item.ownerEmail, permission: item.permission, permissionVersion: item.permissionVersion, expiresAt: item.expiresAt, wrappedKey: item.wrappedKey, encryptedMetadata: file.Item.encryptedMetadata, fileSize: file.Item.fileSize, fileStatus: file.Item.fileStatus, uploadTimestamp: file.Item.uploadTimestamp };
       }));
       return reply(200, { shares: shares.filter(Boolean) });
     }
@@ -58,7 +59,7 @@ export const handler: APIGatewayProxyHandler = async event => {
       let cursor: Record<string, any> | undefined;
       do {
         const page = await db.send(new QueryCommand({ TableName: process.env.SHARES_TABLE, KeyConditionExpression: 'fileId = :fileId', ExpressionAttributeValues: { ':fileId': fileId }, ConsistentRead: true, ExclusiveStartKey: cursor }));
-        shares.push(...(page.Items || []).map(({ recipient, permission, expiresAt }) => ({ recipient, permission, expiresAt })));
+        shares.push(...(page.Items || []).map(({ recipient, permission, permissionVersion, expiresAt }) => ({ recipient, permission, permissionVersion, expiresAt })));
         cursor = page.LastEvaluatedKey;
       } while (cursor);
       return reply(200, { shares });
@@ -71,14 +72,16 @@ export const handler: APIGatewayProxyHandler = async event => {
       return reply(200, { success: true });
     }
     if (event.httpMethod === 'POST') {
-      if (data.permission !== 'view' || typeof data.wrappedKey !== 'string' || Buffer.from(data.wrappedKey, 'base64').length !== 1128 || (data.expiresAt != null && (!Number.isSafeInteger(data.expiresAt) || data.expiresAt <= Date.now()))) return reply(400, { error: 'Invalid share settings.' });
+      const validPermission = data.permissionVersion === undefined ? data.permission === 'view' : data.permissionVersion === 2 && ['view', 'view_download'].includes(data.permission);
+      if (!validPermission || typeof data.wrappedKey !== 'string' || Buffer.from(data.wrappedKey, 'base64').length !== 1128 || (data.expiresAt != null && (!Number.isSafeInteger(data.expiresAt) || data.expiresAt <= Date.now()))) return reply(400, { error: 'Invalid share settings.' });
       const account = await db.send(new GetCommand({ TableName: process.env.USERS_TABLE, Key: { email: recipient }, ConsistentRead: true, ProjectionExpression: 'kyberPublicKey' }));
       if (!account.Item?.kyberPublicKey || account.Item.kyberPublicKey !== data.recipientPublicKey) return reply(409, { error: 'Recipient account changed. Please try again.' });
-      await db.send(new PutCommand({ TableName: process.env.SHARES_TABLE, Item: { fileId, recipient, ownerEmail: email, permission: 'view', wrappedKey: data.wrappedKey, ...(data.expiresAt ? { expiresAt: data.expiresAt } : {}) } }));
+      await db.send(new PutCommand({ TableName: process.env.SHARES_TABLE, Item: { fileId, recipient, ownerEmail: email, permission: data.permission, ...(data.permissionVersion === 2 ? {permissionVersion: 2} : {}), wrappedKey: data.wrappedKey, ...(data.expiresAt ? { expiresAt: data.expiresAt } : {}) }, ...(data.permissionVersion === 2 ? {} : {ConditionExpression: 'attribute_not_exists(permissionVersion)'}) }));
       return reply(200, { success: true });
     }
     return reply(405, { error: 'Method not allowed' });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.name === 'ConditionalCheckFailedException') return reply(409, {error: 'This share uses newer permissions. Update the app before changing it.'});
     console.error('Sharing operation failed', error);
     return reply(error instanceof SyntaxError ? 400 : 500, { error: 'Could not complete the sharing request.' });
   }

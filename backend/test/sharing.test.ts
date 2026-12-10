@@ -15,6 +15,20 @@ it('only lets the owner share a file with a current recipient key', async () => 
   expect(result?.statusCode).toBe(200);
   expect(db.commandCalls(PutCommand)[0].args[0].input.Item).toMatchObject({ fileId: 'file-1', recipient, ownerEmail: owner, permission: 'view' });
 });
+it('stores versioned permissions without changing the meaning of older shares', async () => {
+  db.on(GetCommand).resolvesOnce({Item: {ownerID: ownerIdForEmail(owner), fileStatus: 'uploaded'}}).resolvesOnce({Item: {kyberPublicKey: 'key'}});
+  db.on(PutCommand).resolves({});
+  const result = await call('POST', {email: recipient, permission: 'view_download', permissionVersion: 2, recipientPublicKey: 'key', wrappedKey: Buffer.alloc(1128).toString('base64')});
+  expect(result?.statusCode).toBe(200);
+  expect(db.commandCalls(PutCommand)[0].args[0].input.Item).toMatchObject({permission: 'view_download', permissionVersion: 2});
+});
+it('does not let an older client replace a newer restricted permission', async () => {
+  db.on(GetCommand).resolvesOnce({Item: {ownerID: ownerIdForEmail(owner), fileStatus: 'uploaded'}}).resolvesOnce({Item: {kyberPublicKey: 'key'}});
+  db.on(PutCommand).rejects(Object.assign(new Error('conditional failure'), {name: 'ConditionalCheckFailedException'}));
+  const result = await call('POST', {email: recipient, permission: 'view', recipientPublicKey: 'key', wrappedKey: Buffer.alloc(1128).toString('base64')});
+  expect(result?.statusCode).toBe(409);
+  expect(db.commandCalls(PutCommand)[0].args[0].input.ConditionExpression).toBe('attribute_not_exists(permissionVersion)');
+});
 it('rejects a share if the recipient public key changed', async () => {
   db.on(GetCommand).resolvesOnce({ Item: { ownerID: ownerIdForEmail(owner), fileStatus: 'uploaded' } }).resolvesOnce({ Item: { kyberPublicKey: 'new-key' } });
   const result = await call('POST', { email: recipient, permission: 'view', recipientPublicKey: 'old-key', wrappedKey: Buffer.alloc(1128).toString('base64') });
@@ -40,4 +54,10 @@ it('does not expose a revoked share from a stale recipient index', async () => {
   expect(result?.statusCode).toBe(200);
   expect(JSON.parse(result!.body).shares).toEqual([]);
   expect(db.commandCalls(GetCommand)[0].args[0].input.ConsistentRead).toBe(true);
+});
+it('refuses to create an edit permission', async () => {
+  db.on(GetCommand).resolvesOnce({Item: {ownerID: ownerIdForEmail(owner), fileStatus: 'uploaded'}}).resolvesOnce({Item: {kyberPublicKey: 'key'}});
+  const result = await call('POST', {email: recipient, permission: 'edit_download', permissionVersion: 2, recipientPublicKey: 'key', wrappedKey: Buffer.alloc(1128).toString('base64')});
+  expect(result?.statusCode).toBe(400);
+  expect(db.commandCalls(PutCommand)).toHaveLength(0);
 });

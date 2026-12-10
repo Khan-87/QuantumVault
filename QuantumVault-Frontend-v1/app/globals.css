@@ -195,6 +195,7 @@ html.light {
   font-size: 18px !important;
 }
 .qv-menu > button.text-error .material-symbols-outlined { color: var(--color-error); }
+
 .qv-brand-mark { display: block; flex: none; width: 36px; height: 36px; color: #0b1020; }
 .qv-brand-dots { color: #0891b2; }
 .dark .qv-brand-mark { color: #e8ecf5; }

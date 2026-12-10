@@ -472,7 +472,7 @@ export function Dashboard({
           displayName={[profile.firstName, profile.lastName].filter(Boolean).join(" ")}
           onOpenSidebar={() => setSidebarOpen(true)} onNavigate={setView} onSignOut={signOutSafely} searchResults={searchResults} showSearchResults={view === "home"} onSelectResult={selectSearchResult} />
 
-        <main className="flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 py-6 lg:px-8">
+        <main className="flex w-full min-w-0 flex-1 flex-col gap-6 px-4 py-6 lg:px-8">
           <div>
             <UploadArea hideDropZone={view !== "all-files" && view !== "home"} onUpload={handleRefresh} fileInputRef={fileInputRef} folderInputRef={folderInputRef} uploadFile={async (file, onProgress, signal) => {
               const record = await uploadEncryptedFile(session.token, file, session.kyberPublicKey, ownerId, session.vaultKey, onProgress, signal)

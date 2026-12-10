@@ -33,6 +33,7 @@ export function LoginView({
   const [verifying, setVerifying] = useState(false)
   const [verificationCode, setVerificationCode] = useState("")
   const [notice, setNotice] = useState("")
+  const policyError = isRegistering ? passwordPolicyError(password) : null
 
   async function sendCode() {
     setLoading(true); setError(null); setNotice("")
@@ -66,7 +67,6 @@ export function LoginView({
         setError("Passwords do not match")
         return
       }
-      const policyError = passwordPolicyError(password)
       if (policyError) {
         setError(policyError)
         return
@@ -205,7 +205,7 @@ export function LoginView({
                 </button>
               </div>
               {isRegistering && <p className="text-xs text-on-surface-variant">Use 12 or more characters, including uppercase and lowercase letters, a number, and a symbol.</p>}
-              {isRegistering && password && passwordPolicyError(password) && <p role="status" className="text-xs text-error">{passwordPolicyError(password)}</p>}
+              {password && policyError && <p role="status" className="text-xs text-error">{policyError}</p>}
             </div>
 
             {isRegistering && (

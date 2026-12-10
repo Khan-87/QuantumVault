@@ -219,6 +219,7 @@ export class BackendStack extends cdk.Stack {
     });
 
     const changePasswordLambda = new NodejsFunction(this, 'ChangePasswordHandler', {
+      timeout: cdk.Duration.minutes(2),
       entry: path.join(__dirname, '../lambdas/change-password.ts'), handler: 'handler',
       runtime: lambda.Runtime.NODEJS_24_X, environment: {...environment, VERIFICATION_TABLE: verificationTable.tableName}, bundling, depsLockFilePath,
     });

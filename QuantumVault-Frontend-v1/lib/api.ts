@@ -544,6 +544,15 @@ export async function downloadEncryptedFile(
 
 
 
+export async function verifyCurrentPassword(email: string, password: string): Promise<void> {
+  const account = await fetchUserSalt(email);
+  if (!account) throw new Error('Could not load account parameters');
+  const current = await deriveWrappingKey(password, account.salt, account.argon2Params || DEFAULT_ARGON2_PARAMS);
+  const backup = await loginUser(email, current.authKey);
+  const privateKey = await restorePrivateKey(backup.encryptedPrivateKey, backup.privateKeyNonce, current.wrappingKey);
+  zeroFill(privateKey);
+}
+
 export async function requestPasswordChangeCode(token: string, email: string, currentPassword: string): Promise<void> {
   const account = await fetchUserSalt(email);
   if (!account) throw new Error('Could not load account parameters');

@@ -10,6 +10,7 @@ export const handler: APIGatewayProxyHandler = async event => {
   const token = (event.headers?.Authorization || event.headers?.authorization || '').replace(/^Bearer /, '');
   const user = verifyJwt(token, process.env.JWT_SECRET!);
   if (!user?.email) return reply(401, { error: 'Invalid token' });
+  let stage = 'validate';
   try {
     const { currentAuthHash, authHash, salt, encryptedPrivateKey, privateKeyNonce, verificationCode, argon2Params: p } = JSON.parse(event.body || '{}');
     if (![currentAuthHash, authHash].every(v => typeof v === 'string' && /^[a-f0-9]{64}$/i.test(v)) ||
@@ -19,12 +20,14 @@ export const handler: APIGatewayProxyHandler = async event => {
       !p || ![p.t, p.m, p.p, p.dkLen].every(Number.isSafeInteger) || p.t < 1 || p.t > 10 || p.m < 8192 || p.m > 262144 || p.p < 1 || p.p > 8 || p.dkLen !== 32) {
       return reply(400, { error: 'Invalid password backup parameters' });
     }
+    stage = 'read-account';
     const { Item: account } = await db.send(new GetCommand({ TableName: process.env.USERS_TABLE, Key: { email: user.email }, ConsistentRead: true }));
     if (!account || !await bcrypt.compare(currentAuthHash, account.passwordHash)) return reply(401, { error: 'Current password is incorrect' });
     if (typeof verificationCode !== 'string' || !/^\d{8}$/.test(verificationCode)) return reply(400, {error: 'Enter the 8-digit verification code.'});
     const now = Math.floor(Date.now() / 1000);
     let challenge;
     try {
+      stage = 'verify-code';
       challenge = await db.send(new UpdateCommand({TableName: process.env.VERIFICATION_TABLE, Key: {id: passwordChangeKey(user.email)}, UpdateExpression: 'ADD attempts :one', ConditionExpression: 'attribute_exists(codeHash) AND expiresAt > :now AND attempts < :limit', ExpressionAttributeValues: {':one': 1, ':now': now, ':limit': MAX_ATTEMPTS}, ReturnValues: 'ALL_NEW'}));
     } catch (error: any) {
       if (error?.name === 'ConditionalCheckFailedException') return reply(400, {error: 'Code expired or too many attempts. Request a new code.'});
@@ -32,6 +35,7 @@ export const handler: APIGatewayProxyHandler = async event => {
     }
     const digest = passwordChangeDigest(user.email, verificationCode, process.env.JWT_SECRET!, token);
     if (challenge.Attributes?.codeHash !== digest) return reply(400, {error: 'Incorrect code. Please try again.'});
+    stage = 'update-account';
     const passwordHash = await bcrypt.hash(authHash, 10);
     await db.send(new TransactWriteCommand({TransactItems: [{Delete: {TableName: process.env.VERIFICATION_TABLE, Key: {id: passwordChangeKey(user.email)}, ConditionExpression: 'codeHash = :hash AND expiresAt > :now AND attempts <= :limit', ExpressionAttributeValues: {':hash': digest, ':now': Math.floor(Date.now() / 1000), ':limit': MAX_ATTEMPTS}}}, {Update: {
       TableName: process.env.USERS_TABLE, Key: { email: user.email },
@@ -43,6 +47,7 @@ export const handler: APIGatewayProxyHandler = async event => {
   } catch (error: any) {
     if (error?.name === 'ConditionalCheckFailedException' || error?.name === 'TransactionCanceledException') return reply(409, { error: 'Account changed. Sign in again before retrying.' });
     if (error instanceof SyntaxError) return reply(400, { error: 'Invalid request' });
+    console.error('Password change failed', { stage, errorName: typeof error?.name === 'string' ? error.name : 'UnknownError' });
     return reply(500, { error: 'Password change failed' });
   }
 };

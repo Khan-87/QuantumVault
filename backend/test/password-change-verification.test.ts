@@ -35,3 +35,13 @@ test('does not change credentials after an incorrect current password or replay'
   db.on(TransactWriteCommand).rejects(Object.assign(new Error('consumed'), {name: 'TransactionCanceledException'}));
   expect((await invoke(payload)).statusCode).toBe(409);
 });
+test('logs the failure stage and error type without logging account secrets', async () => {
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    db.on(TransactWriteCommand).rejects(Object.assign(new Error('sensitive details'), {name: 'AccessDeniedException'}));
+    expect((await invoke(payload)).statusCode).toBe(500);
+    expect(log).toHaveBeenCalledWith('Password change failed', {stage: 'update-account', errorName: 'AccessDeniedException'});
+    expect(JSON.stringify(log.mock.calls)).not.toContain(code);
+    expect(JSON.stringify(log.mock.calls)).not.toContain('sensitive details');
+  } finally { log.mockRestore(); }
+});

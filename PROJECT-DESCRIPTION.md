@@ -1,6 +1,6 @@
 # QuantumVault — project description and developer handoff
 
-Last reviewed: 10 December 2026. This is a working handoff, not proof of the current production state. Verify code, Git, and cloud resources before relying on deployment details; the local workspace contains important unpublished changes.
+Last reviewed: 10 December 2026. This is a working handoff, not proof of the current production state. Verify code, Git, and cloud resources before relying on deployment details; the local workspace and production release differ and must be reconciled carefully.
 
 ## Most recent handoff: password change and release status
 
@@ -8,14 +8,14 @@ On 10 December 2026 the user confirmed that changing their password worked after
 
 Local uncommitted changes include the redesigned settings password card and centered current-password verification dialog; a new-password form with requirement indicators, show/hide buttons, and a password generator; and email-code verification before updating the password. The settings dialog's **Forgot password?** explains that recovery is not available. No email-based recovery/reset or recovery link has been implemented. Email access alone cannot decrypt the existing password-protected private-key backup. Do not promise file recovery, reset the account key, or delete data without an agreed recovery design and explicit user approval.
 
-These recent frontend changes are local and have not been confirmed published to Netlify. The backend timeout and diagnostic deployment were confirmed in AWS; the complete locally defined CDK stack was **not** deployed. In particular, a diff from `artifacts/qv-password-diagnostics.zip` showed many unrelated changes, including recovery resources, IAM changes, and other Lambdas. **Do not deploy that entire package to production**. The user safely used the older CloudShell directory `~/qv-password-verification/backend`, which initially produced no stack differences, then copied in only the reviewed password handler diagnostic and changed only its timeout. This CloudShell directory may later expire or disappear; do not treat it as a durable source of truth.
+The redesigned password settings and generator were pushed to GitHub `main` as commit `230693a` and confirmed present in the public Netlify site’s JavaScript on 10 December 2026. The published site also contained the expected production API URL. Netlify’s exact deployed commit/status was not independently available, and no new end-to-end live password change was performed after publishing. The backend timeout and diagnostic deployment were confirmed in AWS; the complete locally defined CDK stack was **not** deployed. In particular, a diff from `artifacts/qv-password-diagnostics.zip` showed many unrelated changes, including recovery resources, IAM changes, and other Lambdas. **Do not deploy that entire package to production**. The user safely used the older CloudShell directory `~/qv-password-verification/backend`, which initially produced no stack differences, then copied in only the reviewed password handler diagnostic and changed only its timeout. This CloudShell directory may later expire or disappear; do not treat it as a durable source of truth.
 
-Most recent validation: frontend TypeScript and 98 frontend tests passed after the password-dialog changes; backend TypeScript build and four focused password-change tests passed after adding diagnostics. No full post-release automated production test was performed; the user manually reported success. The diagnostic logs a failure stage and error type, not passwords or verification codes. Avoid adding sensitive values to logs.
+Most recent validation: the production-compatible release passed frontend TypeScript, 95 frontend tests, the production build, backend TypeScript, and four focused password-change tests. An earlier local-worktree run passed 98 frontend tests. No full post-release automated production test was performed; the user manually reported success. The diagnostic logs a failure stage and error type, not passwords or verification codes. Avoid adding sensitive values to logs.
 
 ## Immediate next work for the next AI
 
 1. Ask what the user wants next; do not assume permission to publish. Inspect `git status --short --branch`, current local changes, recent commits, and the actual GitHub/Netlify/AWS states. Preserve existing tracked, untracked, and generated work until reviewed. The last observed local branch was `codex/file-size-display` at `03e594f`, and the worktree was dirty; remote and production commit state must be independently checked.
-2. If the user wants the latest UI live, first review and isolate the desired changes from unrelated local recovery infrastructure and other work. Test the password-change flow against authorized test accounts, including access to existing encrypted files. Then coordinate an explicitly authorized GitHub/Netlify release, check the deployed commit and build, and confirm the live behavior. The user has not yet requested publishing this handoff or the recent local UI work.
+2. The latest password UI is live. When authorized, test the full live password-change flow with disposable accounts and verify that existing encrypted files remain readable. Preserve the separate recovery work and do not assume it is part of production.
 3. Implement forgotten-password recovery only after agreeing on a design for encrypted-key recovery and the consequences for existing files. The user's previously requested plan included email verification and a secure reset link, but this feature remains unfinished. Design and test token expiry, single use, rate limiting, session behavior, and preservation of encryption keys before implementation or deployment.
 4. Account deletion remains a separate future request: the user described an initial confirmation, email verification, and a final delete action. It is not implemented. Define data, sharing, and deletion consequences and obtain the user's authorization before destructive operations.
 5. The user previously requested email verification for changing a password; the successful password-change test covers the main path, but separately check wrong/expired/replayed codes and that existing files remain readable. The user also asked for profile Save changes to be right-aligned, which is present locally.
@@ -51,7 +51,7 @@ These identifiers are operational context, not credentials. Obtain current value
 
 ## Important: local work and production differ
 
-The last inspected local branch was `codex/file-size-display` at `03e594f`, with many uncommitted changes and untracked files. Cached remote refs may be stale. An earlier observation identified Netlify commit `551d0c6`, but this is historical and must not be presented as the current deployed commit without verification. The local branch contains additional upload/deletion recovery work not included in the targeted password-change deployments. Local UI, branding, articles, and other features also include unpublished changes.
+The last inspected local branch was `codex/file-size-display` at `03e594f`, with many uncommitted changes and untracked files. On 10 December 2026 the tested production-compatible password UI and backend timeout definition were pushed to GitHub `main` as `230693a`; the updated interface and production API URL were observed on the live Netlify site. The remaining local source was saved as commit `ccef04c` on `codex/quantumvault-local-handoff` (https://github.com/Khan-87/QuantumVault/tree/codex/quantumvault-local-handoff). That branch contains older recovery work and is not the production branch; do not merge or deploy it wholesale. Local generated files and deployment artifacts were intentionally excluded from the snapshot. Verify current refs and deployment state before further changes.
 
 **Before editing, pulling, committing, deploying, or cleaning files:**
 
@@ -65,7 +65,7 @@ User preference: preserve existing features, visual appearance, encryption, data
 
 ## Product functionality
 
-The web UI includes a marketing landing page, articles explaining cloud storage and post-quantum cryptography, and a workspace with dark/light themes. The local workspace also contains a separate “How it works” page and a user-supplied light/dark Lattice Lock brand mark. Verify the live site before assuming unpublished UI is deployed.
+The web UI includes a marketing landing page, articles explaining cloud storage and post-quantum cryptography, and a workspace with dark/light themes. The workspace includes a separate “How it works” page and a user-supplied light/dark Lattice Lock brand mark. Verify the live site before assuming later changes are deployed.
 
 The application supports or contains code for:
 

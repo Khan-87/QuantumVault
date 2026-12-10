@@ -1,5 +1,5 @@
 import { mockClient } from 'aws-sdk-client-mock';
-import { DynamoDBDocumentClient, GetCommand, UpdateCommand, ScanCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, UpdateCommand, ScanCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import * as bcrypt from 'bcryptjs';
 import { signJwt, ownerIdForEmail } from '../lambdas/auth-utils';
@@ -8,6 +8,7 @@ import { handler as vaultState } from '../lambdas/vault-state';
 import { handler as register } from '../lambdas/register';
 import { handler as updateMetadata } from '../lambdas/update-metadata';
 import { initializeUsage } from '../lambdas/storage-quota';
+import { codeDigest, passwordChangeDigest } from '../lambdas/verification-utils';
 const db = mockClient(DynamoDBDocumentClient);
 const email = 'alice@example.com';
 const token = signJwt({ email }, process.env.JWT_SECRET!);
@@ -16,13 +17,13 @@ const call = (handler: any, evt: any) => handler(evt, {}, () => {});
 beforeEach(() => db.reset());
 describe('password backup changes', () => {
   const current = 'a'.repeat(64), next = 'b'.repeat(64);
-  const data = { currentAuthHash: current, authHash: next, salt: 'a'.repeat(32), encryptedPrivateKey: Buffer.alloc(2416).toString('base64'), privateKeyNonce: Buffer.alloc(12).toString('base64'), argon2Params: { t: 3, m: 65536, p: 1, dkLen: 32 } };
+  const data = { currentAuthHash: current, authHash: next, salt: 'a'.repeat(32), encryptedPrivateKey: Buffer.alloc(2416).toString('base64'), privateKeyNonce: Buffer.alloc(12).toString('base64'), argon2Params: { t: 3, m: 65536, p: 1, dkLen: 32 }, verificationCode: '12345678' };
   it('updates authentication and encrypted backup together after verifying the old password', async () => {
     const oldHash = await bcrypt.hash(current, 4);
-    db.on(GetCommand).resolves({ Item: { passwordHash: oldHash } }); db.on(UpdateCommand).resolves({});
+    db.on(GetCommand).resolves({ Item: { passwordHash: oldHash } }); db.on(UpdateCommand).resolves({Attributes: {codeHash: passwordChangeDigest(email, data.verificationCode, process.env.JWT_SECRET!, token)}}); db.on(TransactWriteCommand).resolves({});
     const response = await call(changePassword, event('POST', data));
     expect(response.statusCode).toBe(200);
-    const input = db.commandCalls(UpdateCommand)[0].args[0].input;
+    const input = db.commandCalls(TransactWriteCommand)[0].args[0].input.TransactItems![1].Update!;
     expect(input.ConditionExpression).toContain('passwordHash = :previous');
     expect(input.ExpressionAttributeValues?.[':backup']).toBe(data.encryptedPrivateKey);
     expect(await bcrypt.compare(next, input.ExpressionAttributeValues?.[':hash'] as string)).toBe(true);
@@ -45,10 +46,11 @@ describe('encrypted organization', () => {
 describe('account registration', () => {
   it('does not overwrite an account created concurrently', async () => {
     db.on(GetCommand).resolves({});
-    db.on(PutCommand).rejects(Object.assign(new Error('conflict'), { name: 'ConditionalCheckFailedException' }));
-    const result = await call(register, event('POST', { email, authHash: 'a'.repeat(64), salt: 'a'.repeat(32), kyberPublicKey: Buffer.alloc(1184).toString('base64'), encryptedPrivateKey: Buffer.alloc(2416).toString('base64'), privateKeyNonce: Buffer.alloc(12).toString('base64') }));
+    db.on(UpdateCommand).resolves({Attributes: {codeHash: codeDigest(email, '12345678', process.env.JWT_SECRET!)}});
+    db.on(TransactWriteCommand).rejects(Object.assign(new Error('conflict'), { name: 'TransactionCanceledException' }));
+    const result = await call(register, event('POST', { email, verificationCode: '12345678', authHash: 'a'.repeat(64), salt: 'a'.repeat(32), kyberPublicKey: Buffer.alloc(1184).toString('base64'), encryptedPrivateKey: Buffer.alloc(2416).toString('base64'), privateKeyNonce: Buffer.alloc(12).toString('base64') }));
     expect(result.statusCode).toBe(409);
-    expect(db.commandCalls(PutCommand)[0].args[0].input.ConditionExpression).toContain('attribute_not_exists');
+    expect(db.commandCalls(TransactWriteCommand)[0].args[0].input.TransactItems?.[1].Put?.ConditionExpression).toContain('attribute_not_exists');
   });
 });
 describe('quota migration', () => {

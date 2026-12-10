@@ -472,7 +472,7 @@ export function Dashboard({
           displayName={[profile.firstName, profile.lastName].filter(Boolean).join(" ")}
           onOpenSidebar={() => setSidebarOpen(true)} onNavigate={setView} onSignOut={signOutSafely} searchResults={searchResults} showSearchResults={view === "home"} onSelectResult={selectSearchResult} />
 
-        <main className="flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 py-6 lg:px-8">
+        <main className="flex w-full min-w-0 flex-1 flex-col gap-6 px-4 py-6 lg:px-8">
           {files.some(file => file.status === "processing") && <section aria-label="Interrupted uploads" className="rounded-xl border border-outline-variant bg-surface-container-low p-4">
             <h2 className="font-semibold">Uploads to finish</h2>
             <p className="text-sm text-on-surface-variant">Finish an interrupted upload, or remove it and upload the file again if it did not finish transferring.</p>

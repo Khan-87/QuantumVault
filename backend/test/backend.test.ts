@@ -25,7 +25,7 @@ describe('QuantumVault CDK Backend Stack', () => {
     });
 
     // Users, files, direct shares, folder shares, folder file keys and collaboration state.
-    template.resourceCountIs('AWS::DynamoDB::Table', 6);
+    template.resourceCountIs('AWS::DynamoDB::Table', 7);
     template.resourcePropertiesCountIs('AWS::DynamoDB::Table', {
       PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true },
     }, 6);
@@ -37,7 +37,8 @@ describe('QuantumVault CDK Backend Stack', () => {
     template.resourceCountIs('AWS::ApiGateway::RestApi', 1);
 
     // Application Lambda functions, including folder-sharing handlers.
-    template.resourceCountIs('AWS::Lambda::Function', 15);
+    template.resourceCountIs('AWS::Lambda::Function', 16);
+    template.hasResourceProperties('AWS::DynamoDB::Table', {TimeToLiveSpecification: {AttributeName: 'expiresAt', Enabled: true}});
     template.resourceCountIs('Custom::S3AutoDeleteObjects', 0);
     template.hasResourceProperties('AWS::Events::Rule', {ScheduleExpression: 'rate(15 minutes)'});
 

@@ -5,7 +5,7 @@ import { setSessionPrivateKey } from './session-keys'
 import { saveProfile } from './profile'
 import { passwordPolicyError } from './password-policy'
 
-export async function openVaultSession(email: string, password: string, registration?: { firstName: string; lastName: string }) {
+export async function openVaultSession(email: string, password: string, registration?: { firstName: string; lastName: string; verificationCode: string }) {
   email = email.trim().toLowerCase()
   let privateKey: Uint8Array | undefined
   let opened = false
@@ -20,7 +20,7 @@ export async function openVaultSession(email: string, password: string, registra
       const identity = await generateIdentity()
       privateKey = identity.privateKey; publicKey = identity.publicKey
       const backup = await createPrivateKeyBackup(privateKey, derived.wrappingKey)
-      const result = await registerUser(email, derived.authKey, salt, uint8ToBase64(publicKey), backup.backup, backup.nonce, DEFAULT_ARGON2_PARAMS, registration.firstName, registration.lastName)
+      const result = await registerUser(email, derived.authKey, salt, uint8ToBase64(publicKey), backup.backup, backup.nonce, DEFAULT_ARGON2_PARAMS, registration.verificationCode, registration.firstName, registration.lastName)
       token = result.token
     } else {
       const salt = await fetchUserSalt(email)

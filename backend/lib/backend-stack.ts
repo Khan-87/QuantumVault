@@ -18,6 +18,15 @@ export class BackendStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: BackendStackProps) {
     super(scope, id, props);
     const frontendOrigin = props?.frontendOrigin || 'https://quantumvault0.netlify.app';
+    const verificationSender = new cdk.CfnParameter(this, 'VerificationSenderEmail', {
+      type: 'String', description: 'Gmail address used to send verification codes',
+      allowedPattern: '^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$',
+    });
+
+    const gmailPasswordParameter = new cdk.CfnParameter(this, 'GmailPasswordParameterName', {
+      type: 'String', default: '/quantumvault/gmail-app-password',
+      allowedPattern: '^/[a-zA-Z0-9_./-]+$', description: 'Existing SSM SecureString parameter containing the Gmail app password',
+    });
 
     // ─── 1. S3 Bucket for Encrypted Storage ─────────────────────────────────
     const storageBucket = new s3.Bucket(this, 'QuantumVaultStorage', {
@@ -89,6 +98,13 @@ export class BackendStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
 
+    const verificationTable = new dynamodb.Table(this, 'EmailVerificationChallenges', {
+      partitionKey: {name: 'id', type: dynamodb.AttributeType.STRING},
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      timeToLiveAttribute: 'expiresAt',
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+
     // ─── 3. Shared Environment Variables ────────────────────────────────────
     // Never ship a hard-coded signing key. CDK generates a random secret and
     // injects it as a CloudFormation dynamic reference at deploy time.
@@ -136,10 +152,22 @@ export class BackendStack extends cdk.Stack {
       entry: path.join(__dirname, '../lambdas/register.ts'),
       handler: 'handler',
       runtime: lambda.Runtime.NODEJS_24_X,
-      environment,
+      environment: {...environment, VERIFICATION_TABLE: verificationTable.tableName},
       bundling,
       depsLockFilePath,
     });
+
+    const requestVerificationLambda = new NodejsFunction(this, 'RequestVerificationHandler', {
+      entry: path.join(__dirname, '../lambdas/request-verification.ts'), handler: 'handler',
+      runtime: lambda.Runtime.NODEJS_24_X,
+      timeout: cdk.Duration.seconds(15),
+      environment: {FRONTEND_ORIGIN: frontendOrigin, USERS_TABLE: usersTable.tableName, VERIFICATION_TABLE: verificationTable.tableName, VERIFICATION_SENDER: verificationSender.valueAsString, GMAIL_PASSWORD_PARAMETER: gmailPasswordParameter.valueAsString, JWT_SECRET: jwtSecret.secretValue.unsafeUnwrap()},
+      bundling: {...bundling, externalModules: ['@aws-sdk/client-dynamodb', '@aws-sdk/lib-dynamodb']}, depsLockFilePath,
+    });
+    verificationTable.grantReadWriteData(registerLambda);
+    verificationTable.grantReadWriteData(requestVerificationLambda);
+    usersTable.grantReadData(requestVerificationLambda);
+    requestVerificationLambda.addToRolePolicy(new iam.PolicyStatement({actions: ['ssm:GetParameter'], resources: [cdk.Fn.join('', ['arn:', cdk.Aws.PARTITION, ':ssm:', cdk.Aws.REGION, ':', cdk.Aws.ACCOUNT_ID, ':parameter', gmailPasswordParameter.valueAsString])]}));
 
     const loginLambda = new NodejsFunction(this, 'LoginHandler', {
       entry: path.join(__dirname, '../lambdas/login.ts'),
@@ -197,8 +225,9 @@ export class BackendStack extends cdk.Stack {
     });
 
     const changePasswordLambda = new NodejsFunction(this, 'ChangePasswordHandler', {
+      timeout: cdk.Duration.minutes(2),
       entry: path.join(__dirname, '../lambdas/change-password.ts'), handler: 'handler',
-      runtime: lambda.Runtime.NODEJS_24_X, environment, bundling, depsLockFilePath,
+      runtime: lambda.Runtime.NODEJS_24_X, environment: {...environment, VERIFICATION_TABLE: verificationTable.tableName}, bundling, depsLockFilePath,
     });
     const updateMetadataLambda = new NodejsFunction(this, 'UpdateMetadataHandler', {
       entry: path.join(__dirname, '../lambdas/update-metadata.ts'), handler: 'handler',
@@ -235,6 +264,7 @@ export class BackendStack extends cdk.Stack {
     usersTable.grantReadData(sharingLambda);
     usersTable.grantReadWriteData(vaultStateLambda);
     usersTable.grantReadWriteData(changePasswordLambda);
+    verificationTable.grantReadWriteData(changePasswordLambda);
     filesTable.grantWriteData(updateMetadataLambda);
     filesTable.grantReadData(updateMetadataLambda);
 
@@ -311,6 +341,7 @@ export class BackendStack extends cdk.Stack {
 
     // /auth routes
     const auth = api.root.addResource('auth');
+    auth.addResource('request-verification').addMethod('POST', new apigateway.LambdaIntegration(requestVerificationLambda));
     auth.addResource('salt').addMethod('GET', new apigateway.LambdaIntegration(getSaltLambda));
     auth.addResource('register').addMethod('POST', new apigateway.LambdaIntegration(registerLambda));
     auth.addResource('change-password').addMethod('POST', new apigateway.LambdaIntegration(changePasswordLambda));

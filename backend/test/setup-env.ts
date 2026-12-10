@@ -7,3 +7,7 @@ process.env.AWS_ACCESS_KEY_ID = process.env.AWS_ACCESS_KEY_ID || 'AKIAIOSTESTKEY
 process.env.AWS_SECRET_ACCESS_KEY = process.env.AWS_SECRET_ACCESS_KEY || 'test-secret-access-key';
 
 process.env.RECOVERY_STATE_TABLE = 'QuantumVault-Recovery-Test';
+process.env.VERIFICATION_TABLE = 'QuantumVault-Verification-Test';
+process.env.VERIFICATION_SENDER = 'verified@example.com';
+
+process.env.GMAIL_PASSWORD_PARAMETER = '/quantumvault/gmail-app-password';

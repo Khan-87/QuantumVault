@@ -1,94 +1,173 @@
-# QuantumVault: Project Description and Functionality
+# QuantumVault — project description and developer handoff
 
-## Project overview
+Last reviewed: 10 December 2026. This is a working handoff, not proof of the current production state. Verify code, Git, and cloud resources before relying on deployment details; the local workspace contains important unpublished changes.
 
-QuantumVault is a web-based cloud storage project for uploading, organizing, accessing, and sharing files. It combines a familiar drive-style interface with client-side encryption and post-quantum cryptography. The project is intended to explore how a practical storage application can protect file contents while providing everyday features such as folders, search, previews, and sharing.
+## Most recent handoff: password change and release status
 
-The main audience is people who want a straightforward place to manage files. The technical design also serves the project's research and development goals around encrypted storage and post-quantum key protection.
+On 10 December 2026 the user confirmed that changing their password worked after the AWS Lambda timeout was increased. The previous failure was a real Lambda timeout at 3 seconds, observed in CloudWatch; do not assume the email code or the new password was wrong. The deployed `QuantumVaultFresh` CloudFormation stack was updated with a **120-second timeout only** on `ChangePasswordHandlerFACD323A`, after a diagnostic-only code deployment. The owner reported success using the local UI against the production AWS backend. A successful password change preserves the existing private key by rewrapping its backup; after changes to this code, verify access to existing files with authorized test data.
 
-**Project site:** https://quantumvault0.netlify.app/
-**Repository:** https://github.com/Khan-87/QuantumVault
+Local uncommitted changes include the redesigned settings password card and centered current-password verification dialog; a new-password form with requirement indicators, show/hide buttons, and a password generator; and email-code verification before updating the password. The settings dialog's **Forgot password?** explains that recovery is not available. No email-based recovery/reset or recovery link has been implemented. Email access alone cannot decrypt the existing password-protected private-key backup. Do not promise file recovery, reset the account key, or delete data without an agreed recovery design and explicit user approval.
 
-The descriptions below reflect the project code and ongoing work as of December 2026. Features present locally may not yet be deployed to the public site. The live configuration and feature availability should be verified before making public claims.
+These recent frontend changes are local and have not been confirmed published to Netlify. The backend timeout and diagnostic deployment were confirmed in AWS; the complete locally defined CDK stack was **not** deployed. In particular, a diff from `artifacts/qv-password-diagnostics.zip` showed many unrelated changes, including recovery resources, IAM changes, and other Lambdas. **Do not deploy that entire package to production**. The user safely used the older CloudShell directory `~/qv-password-verification/backend`, which initially produced no stack differences, then copied in only the reviewed password handler diagnostic and changed only its timeout. This CloudShell directory may later expire or disappear; do not treat it as a durable source of truth.
 
-## User experience
+Most recent validation: frontend TypeScript and 98 frontend tests passed after the password-dialog changes; backend TypeScript build and four focused password-change tests passed after adding diagnostics. No full post-release automated production test was performed; the user manually reported success. The diagnostic logs a failure stage and error type, not passwords or verification codes. Avoid adding sensitive values to logs.
 
-The application uses a drive-style dashboard. Users can navigate through their files and folders, switch between list and grid views, and use dark or light themes. The interface aims to keep cryptographic operations in the background so that routine actions are easy to understand.
+## Immediate next work for the next AI
 
-The project includes or has local implementations for:
+1. Ask what the user wants next; do not assume permission to publish. Inspect `git status --short --branch`, current local changes, recent commits, and the actual GitHub/Netlify/AWS states. Preserve existing tracked, untracked, and generated work until reviewed. The last observed local branch was `codex/file-size-display` at `03e594f`, and the worktree was dirty; remote and production commit state must be independently checked.
+2. If the user wants the latest UI live, first review and isolate the desired changes from unrelated local recovery infrastructure and other work. Test the password-change flow against authorized test accounts, including access to existing encrypted files. Then coordinate an explicitly authorized GitHub/Netlify release, check the deployed commit and build, and confirm the live behavior. The user has not yet requested publishing this handoff or the recent local UI work.
+3. Implement forgotten-password recovery only after agreeing on a design for encrypted-key recovery and the consequences for existing files. The user's previously requested plan included email verification and a secure reset link, but this feature remains unfinished. Design and test token expiry, single use, rate limiting, session behavior, and preservation of encryption keys before implementation or deployment.
+4. Account deletion remains a separate future request: the user described an initial confirmation, email verification, and a final delete action. It is not implemented. Define data, sharing, and deletion consequences and obtain the user's authorization before destructive operations.
+5. The user previously requested email verification for changing a password; the successful password-change test covers the main path, but separately check wrong/expired/replayed codes and that existing files remain readable. The user also asked for profile Save changes to be right-aligned, which is present locally.
+6. Signup email verification uses Gmail SMTP; earlier handoff did not establish a full live signup test. Confirm its current status before claiming it was tested. Public links and shared-folder editing remain deferred. Folder sharing and file sharing should remain intact.
 
-- **Accounts:** Sign up and sign in using an email address and password; change a password while signed in.
-- **File uploads:** Upload files and folders, including drag-and-drop uploads. The current client supports individual files up to 200 MB.
-- **File management:** View, rename, move, download, and delete files; use a trash area and restore items.
-- **Folders:** Create and organize folders and subfolders, move files between folders, and view folder sizes.
-- **Browsing:** Use Home, My Files, Recent, Starred, and Shared views. Search for files and folders, sort by modified date, and choose a list or grid layout.
-- **File previews:** Open supported files such as images, PDFs, and text files in the application. Preview availability depends on the file type and browser.
-- **Favorites and details:** Star files and folders and view available file or folder details.
-- **Storage overview:** See an overview of storage usage and file types on the dashboard.
-- **Account settings:** Access a profile/settings area and password-change controls.
+## How to get oriented: GitHub, Netlify, and AWS
 
-Actual behavior depends on the deployed frontend and backend versions. Some features and recent interface changes exist only in the local working copy until they are reviewed and deployed.
+**GitHub.** The configured remote is `https://github.com/Khan-87/QuantumVault.git`. Start with `git status --short --branch`, `git log --oneline -10`, and `git remote -v`; only fetch if network access and task scope permit, then compare local and remote refs without resetting, cleaning, or overwriting work. Check which specific files belong to a requested release. Do not push to `main` or publish unrelated uncommitted work without the user's instruction. Avoid committing credentials, secrets, or generated local session data.
 
-## Sharing and collaboration
+**Netlify.** The last known site is `https://quantumvault0.netlify.app/`, previously connected to GitHub `main`; verify the live connection, deploy commit, and build status in Netlify. `netlify.toml` sets base `QuantumVault-Frontend-v1`, build `npm run build`, publish `out`, and skips the Netlify Next.js plugin because this project uses static export. `NEXT_PUBLIC_API_URL` is a build-time variable and needs the intended API base with a trailing slash. Check Netlify's actual environment variables and deployment logs; a successful push is not proof of a successful site deployment. Never paste secrets into frontend environment variables.
 
-QuantumVault includes a file-sharing approach in which an owner can grant another registered user access using the email address associated with their account. The application has controls and backend operations for reviewing or revoking access and setting expiry where supported. The project also contains folder-sharing functionality and work toward sharing files added to a folder later.
+**AWS.** Last known account is `065882629402`, region `us-east-1`, stack `QuantumVaultFresh`, API `https://g0d5ca251b.execute-api.us-east-1.amazonaws.com/prod/`. Confirm actual account, region, deployed resources, and API before making changes. The user normally performs AWS actions in CloudShell; the prior Codex session had no local AWS profile. The production API, DynamoDB, S3, and application account data are real user data even when accessed via localhost. Do not deploy the current complete local CDK stack without reviewing all differences; the local code and AWS deployment diverged. Run `npx cdk diff QuantumVaultFresh` from the exact candidate package and examine every resource, code, configuration, policy, and replacement/removal. A template-only fallback is not the same as a fully evaluated CloudFormation change set. Require particular care with buckets, tables, secrets, IAM, recovery jobs, and encryption. Do not fix stack drift by deleting or replacing resources.
 
-**Shared-folder editing is not included.** Sharing is intended for accessing and downloading files; recipients cannot edit the owner’s files through the sharing interface.
+Gmail SMTP uses the stack parameter `VerificationSenderEmail` and a Systems Manager **SecureString** parameter (last known name `/quantumvault/gmail-app-password`). Obtain the parameter name and configured sender from AWS; never request or record the secret value in the document, chat, logs, source control, or command-line arguments. The user previously verified SES had no email identities or configuration sets in `us-east-1`; do not recreate or delete unrelated AWS services without a request. Gmail/SES setup and CloudShell contents can change.
 
-Public-link sharing for people without an account has been discussed but is deferred; it is not a completed feature. Access revocation and expiry can prevent future authorized access, but they cannot make a recipient forget keys or files they have already obtained.
+For the password handler, CloudFormation logical ID was `ChangePasswordHandlerFACD323A`; resolve its current physical name via `aws cloudformation describe-stack-resource` before reading `/aws/lambda/<name>` logs. Log only error categories/stages; never ask the user to paste a password, token, verification code, or private key. The server may finish a request even if the client loses the response: avoid retrying an account-changing operation blindly.
 
-## Security and cryptography
+**CloudShell storage.** The user's home volume was roughly 1 GiB and has filled up repeatedly because several old `backend/node_modules` directories and npm caches were kept in home. If `npm ci` fails with `ENOSPC`, inspect `df -h ~` and `du -h -d 1 ~`; remove only clearly disposable dependency installations or caches after preserving any desired local source. Those files are separate from deployed AWS resources, but CloudShell can contain important source and configuration too. Do not wipe home or delete cloud resources as a space remedy.
 
-QuantumVault's design performs file encryption in the user's browser before the encrypted data is uploaded. It uses a hybrid approach:
+## What the project is
 
-1. A random data-encryption key is generated for a file.
-2. The file is encrypted using AES-256-GCM, and file metadata is encrypted separately.
-3. ML-KEM-768, a post-quantum key-encapsulation mechanism, helps protect the file key for an account or an authorized recipient. HKDF and AES key wrapping are used in the key-protection process.
-4. The backend stores encrypted file content and encrypted metadata. The browser uses the appropriate private key and file key to read the content.
+QuantumVault is a thesis-oriented web application for storing, organizing, previewing, and sharing files. It aims to provide a familiar drive-style experience while encrypting file contents in the browser and using post-quantum cryptography to protect file keys. The intended audience is ordinary storage users: routine screens should use straightforward storage terminology rather than showing ML-KEM or implementation details.
 
-The account's private key is backed up in encrypted form. The password helps unlock the account's key material; losing the password may prevent recovery of encrypted data. The project also encrypts the user's folder organization snapshot before syncing it to the backend.
+- Production website: https://quantumvault0.netlify.app/
+- GitHub repository: https://github.com/Khan-87/QuantumVault
+- AWS region: `us-east-1` (US East, N. Virginia)
+- Last known production CloudFormation stack: `QuantumVaultFresh`
+- Last known production API: `https://g0d5ca251b.execute-api.us-east-1.amazonaws.com/prod/`
+- Last known production storage bucket: `quantumvaultfresh-quantumvaultstoraged4f3428e-opgckhpdtyya`
+- Last known AWS account: `065882629402`
 
-This is a research and development project, not a guarantee of absolute security or proof that the application is quantum-proof. Metadata such as file sizes, timing, file counts, and access patterns can remain visible to service operators. The security of browser-delivered code, the handling and authenticity of public keys, and the sharing design require careful review. The project should not claim an independent security audit or certification without evidence.
+These identifiers are operational context, not credentials. Obtain current values from the actual AWS and Netlify configuration before changing anything. Older AWS stacks, buckets, and tables have existed in multiple regions; never delete one based solely on its name or this document.
 
-## Technology and architecture
+## Important: local work and production differ
 
-| Component | Role |
-| --- | --- |
-| Next.js, React, TypeScript | Web interface and client-side application logic |
-| Browser cryptography and post-quantum library | Client-side file, metadata, and key protection |
-| Netlify | Hosts the deployed frontend |
-| Amazon API Gateway | Exposes backend API endpoints |
-| AWS Lambda | Runs authentication, file, sharing, and other backend operations |
-| Amazon S3 | Stores encrypted file objects |
-| Amazon DynamoDB | Stores account records, encrypted metadata, sharing information, and application state |
-| AWS CDK and CloudFormation | Define and deploy the AWS infrastructure |
-| AWS Secrets Manager | Stores backend secrets used by the application |
+The last inspected local branch was `codex/file-size-display` at `03e594f`, with many uncommitted changes and untracked files. Cached remote refs may be stale. An earlier observation identified Netlify commit `551d0c6`, but this is historical and must not be presented as the current deployed commit without verification. The local branch contains additional upload/deletion recovery work not included in the targeted password-change deployments. Local UI, branding, articles, and other features also include unpublished changes.
 
-The configured project region is **US East (N. Virginia), `us-east-1`**. The frontend is configured with the relevant backend API URL; deploying a frontend change alone does not automatically deploy backend changes.
+**Before editing, pulling, committing, deploying, or cleaning files:**
 
-## Typical file flow
+1. Inspect `git status --short`, branch, history, and local changes. Preserve uncommitted and untracked work; do not reset or overwrite it.
+2. Fetch remote refs when appropriate and compare exact commits. A fetch does not merge the local workspace; use an isolated checkout if that avoids disturbing it.
+3. Check Netlify's actual published commit and AWS CloudFormation state. A successful frontend build or local test does not establish backend compatibility.
+4. Review the intended release independently. Do not blindly deploy the local CDK stack or push all workspace changes: its recovery infrastructure and behavior may differ from production.
+5. Keep this document current when confirmed state changes. Older README and files in `docs/` may describe earlier plans or packages and can be stale.
 
-1. A user signs in and unlocks their account key material in the browser.
-2. The user selects a file and chooses where to put it.
-3. The browser encrypts the file and associated metadata, then requests an upload location from the backend.
-4. The encrypted content is uploaded to S3 and the backend records the file's status and metadata.
-5. When the user previews or downloads the file, the browser retrieves the encrypted content and decrypts it using the appropriate key.
+User preference: preserve existing features, visual appearance, encryption, data, and uncommitted work. Explain risks plainly; do not silently delete AWS resources or push/deploy a mixed collection of changes. In previous work, the user often wanted to review locally first.
 
-For supported sharing, a file key can be wrapped for another registered user's public key so that the recipient can use their own private key to access the file. Sharing and key distribution require continued validation.
+## Product functionality
 
-## Current development status
+The web UI includes a marketing landing page, articles explaining cloud storage and post-quantum cryptography, and a workspace with dark/light themes. The local workspace also contains a separate “How it works” page and a user-supplied light/dark Lattice Lock brand mark. Verify the live site before assuming unpublished UI is deployed.
 
-- The local project includes ongoing work to make interrupted uploads and deletions recoverable and protect file organization.
-- An isolated AWS service test passed for selected upload confirmation, version-pinned download, concurrent deletion, and late-upload recovery scenarios. Deployed Lambda permissions, scheduled cleanup, and browser behavior still require verification.
-- The isolated AWS test deployment failed because the account's Lambda concurrency quota was too low. A quota increase was requested and its approval was pending at the last update.
-- Collaborative shared-folder editing and its migration are no longer part of the current scope.
-- Local modifications have not necessarily been pushed to GitHub or deployed to Netlify and AWS.
+The application supports or contains code for:
 
-## Repository structure
+- Registration, sign-in, session persistence on refresh, account/profile settings, and password change while signed in.
+- Uploading files and folders, drag-and-drop, folder and subfolder organization, moving and renaming, trash/restore, and storage usage. New individual uploads are limited to 200 MiB by the client.
+- Home, My Files, Recent, Shared, Starred, and Trash views; list/grid layouts, search, modified-date sorting, and file/folder details.
+- Preview for supported images, PDF and text; download and context menus for files. Actual capabilities depend on browser, item type, permissions, and backend version.
+- Sharing files and folders with registered users by account email. Access records, revocation, and optional expiry are implemented; check the current UI/backend permission paths when changing behavior. Folder sharing uses encrypted manifests and per-file grants, with owner-side synchronization to include later changes. Do not promise immediate synchronization when the owner is offline.
 
-- `QuantumVault-Frontend-v1/` — Next.js frontend and browser-side encryption code.
-- `backend/` — AWS Lambda handlers, API and infrastructure definitions, and backend tests.
-- `docs/` — Project notes, migration analysis, and upload/deletion recovery documentation.
-- `netlify.toml` — Frontend build and hosting configuration.
+Public links for anonymous recipients are **not implemented**. Collaborative shared-folder editing and its migration were deliberately put on hold: do not present them as finished or reinstate them without a new request. Existing compatibility code for old `edit_download` permission records does not establish working shared editing. A recipient who already downloaded plaintext or obtained a key cannot be made to forget it through revocation or expiry.
 
-This document is an overview of the project and its intended functionality. Consult the current code, deployment configuration, and test results for the latest implementation status.
+## Architecture and data flow
+
+The frontend is a Next.js 16 / React / TypeScript app. Netlify builds it as a static export (`netlify.toml`; Next config uses `output: 'export'` except for local preview). The backend is an AWS CDK TypeScript stack consisting of API Gateway, Lambda, S3, DynamoDB, IAM, and AWS-managed secrets/configuration. Netlify and AWS are separate deployments.
+
+Typical flow:
+
+1. The browser derives account-related keys from the password and restores the encrypted private-key backup when signing in.
+2. For upload, the browser encrypts the file and metadata, requests a presigned S3 upload URL, uploads ciphertext, and confirms the record with the backend.
+3. The backend authenticates requests and records metadata, ownership, access grants, and status in DynamoDB; encrypted file objects reside in a private S3 bucket.
+4. A client retrieves the encrypted file and relevant key envelope and decrypts locally. Sharing wraps appropriate keys for the recipient and uses backend authorization and encrypted folder manifests.
+5. Folder structure and other organization state are encrypted on the client and synced via the vault-state API. Its revisions and synchronization matter when modifying shared-folder flows.
+
+The CDK code defines user, file, file-share, folder-share, folder-file-key and verification challenge tables. The local stack additionally defines a deletion recovery state table and scheduled recovery function. Check the deployed stack rather than assuming these local resources exist in production. S3 bucket versioning and retention policies are defined in the local CDK stack.
+
+## Encryption and security details
+
+`QuantumVault-Frontend-v1/lib/crypto.ts` is the authoritative implementation. New file content uses a fresh random AES-256-GCM data-encryption key (DEK); ML-KEM-768 encapsulation, HKDF-SHA256, and AES key wrap protect that DEK for a recipient. Metadata uses a separately derived AES-GCM key. Compression may be applied before 16 KiB block padding; compatibility paths exist for older formats. `@noble/post-quantum` is pinned to 0.7.1. Argon2id and HKDF derive distinct authentication and key-wrapping material from the password; the account private key has an encrypted backup. Password changes must preserve access to existing private keys/files and should be tested end to end.
+
+File contents are intended to be encrypted before upload, but avoid unqualified “unbreakable”, certified, audited, or complete zero-knowledge claims. File sizes, counts, timing, access patterns, account information and some service-side metadata may be visible. Public-key authenticity, session storage, server authorization, and delivery of browser JavaScript affect the overall threat model. JavaScript cannot guarantee secure memory erasure. No independent audit or certification is established here.
+
+The local session-persistence implementation (`lib/persisted-session.ts`) stores the token and base64-encoded private key in browser `sessionStorage` to survive refresh within a tab. Base64 is not encryption. It relies on browser isolation and is exposed to scripts running in that origin; evaluate this tradeoff carefully before changing it. Never add keys, passwords, tokens, verification codes, or private credentials to documentation, logs, Git, or chat. Changing crypto formats or key handling requires compatibility tests against existing data.
+
+## Signup verification and email
+
+The latest observed production release added email verification at signup using Gmail SMTP via Nodemailer. The backend stores an eight-digit challenge as a keyed digest in DynamoDB, enforces expiry, retry and request limits, and requires a valid code for registration. Inspect `backend/lambdas/request-verification.ts`, `verification-utils.ts`, `register.ts`, and their tests before changing the flow. Existing sign-in is separate from signup verification.
+
+The Gmail address is provided to CDK as `VerificationSenderEmail`. The app password is expected in an AWS Systems Manager Parameter Store **SecureString** named `/quantumvault/gmail-app-password`, using the relevant region. Do not record its value. AWS Secrets Manager is also used for backend signing/enumeration secrets. Gmail app passwords can be revoked when the Google account password changes and Gmail has sending limits. The last handoff confirmed deployment, but **real email delivery and the complete signup flow had not yet been verified**; test with an inbox controlled by the user. Do not send test emails to third parties without authorization. The earlier SES setup guide and deleted ZIP references may be historical; the active implementation is Gmail SMTP.
+
+## Source map
+
+- `QuantumVault-Frontend-v1/app/`: app entry, layout, marketing/blog routes, and local How-it-works route.
+- `QuantumVault-Frontend-v1/components/`: landing/header/footer, auth UI, dashboard, file table, upload, sharing dialogs, details, account settings, and styling.
+- `QuantumVault-Frontend-v1/lib/crypto.ts`: cryptographic formats, encryption, derivation and compatibility.
+- `lib/api.ts`, `auth-session.ts`, `session-keys.ts`, `persisted-session.ts`: API calls and account/session handling.
+- `lib/vault-state.ts`, `folder-store.ts`, `trash-store.ts`: encrypted organization sync and local state.
+- `lib/folder-share-*.ts`, `share-permissions.ts`: folder manifests, recipients, synchronization and permission compatibility.
+- `backend/lib/backend-stack.ts`, `backend/bin/backend.ts`: infrastructure definition and stack entry.
+- `backend/lambdas/`: authentication, file lifecycle, state, email verification, and file/folder sharing handlers.
+- `backend/test/` and `QuantumVault-Frontend-v1/lib/*.test.ts`: backend and frontend tests. The backend Jest configuration prefers TypeScript source over previously emitted `.js` files.
+- `docs/`: older notes and handoffs, including recovery and sharing design; some describe deferred work, not the current release.
+- `artifacts/`: local build/release artifacts, not the authoritative source. A diagnostic ZIP exists locally but contains unrelated stack changes; do not deploy it wholesale. Artifacts can be rebuilt from a reviewed source.
+
+Read applicable `AGENTS.md` instructions first. In particular, the frontend's instructions require consulting the bundled Next.js documentation when making applicable framework changes.
+
+## Run and verify locally
+
+Use the Node/npm versions supported by the project and its dependencies. Install from lockfiles if necessary:
+
+```bash
+cd QuantumVault-Frontend-v1
+npm ci
+cp .env.example .env.local
+# Set NEXT_PUBLIC_API_URL in .env.local, including the trailing slash.
+npm run dev
+```
+
+A signup or file operation pointed at the production API changes **real AWS data**, even when the website is running on localhost. Use an isolated backend or authorized test accounts and disposable data. API Gateway/S3 CORS can differ for localhost. The existing Next configuration provides a local-only proxy mode: set `QV_LOCAL_PREVIEW=1`, `NEXT_PUBLIC_API_URL=/api-proxy/`, and `QV_PREVIEW_API_URL` to the desired API base before starting the dev server; `/storage-proxy/` is currently hard-coded to the last known production bucket. Check the destination before use. Local preview is not a separate AWS environment.
+
+Frontend checks:
+
+```bash
+cd QuantumVault-Frontend-v1
+npx vitest run
+npx tsc --noEmit --incremental false
+npm run build
+```
+
+Backend checks:
+
+```bash
+cd backend
+npm ci
+npx tsc --noEmit
+npm test -- --runInBand
+```
+
+The last local cleanup run passed the frontend production build, 98 frontend tests, and 67 backend tests. Those are local automated results, not proof of live end-to-end behavior. Tests can emit expected errors or ts-jest warnings; inspect failures rather than hiding them. Avoid unnecessary tests that change live data.
+
+## Deployment and operational cautions
+
+- Netlify was last observed connected to GitHub `main` with automatic production publishing. `NEXT_PUBLIC_API_URL` is embedded during the frontend build and must match the intended API stage with its trailing slash.
+- The user previously operated AWS through CloudShell in `us-east-1`. Check account and region before any cloud action. CloudShell home storage was about 1 GiB and filled with old `node_modules`; inspect before deleting anything. Removing local dependencies is different from deleting AWS resources.
+- Before any CDK deployment, run and review a current `cdk diff` or CloudFormation change set against the real `QuantumVaultFresh` stack. Stop for unexpected bucket/table/secret/API replacement or removal and investigate. Do not put secret values in CLI arguments, Git, or logs.
+- Coordinate compatible frontend and backend releases. Signup verification requires both sides; a backend-only change can break registration. Existing recovery-related local changes require separate review and deployment validation; a prior isolated AWS resource test passed selected recovery scenarios but did not prove deployed Lambda permissions, scheduling, or browser behavior. A Lambda concurrency quota increase was requested; current approval status is unknown.
+- After an authorized release, verify Netlify status, the intended API and AWS stack, then test sign-in, signup email, upload, preview/download, and sharing using authorized test accounts and disposable data. Never claim these tests occurred if they did not.
+- Recovery/deletion, account changes, storage buckets, and encryption migrations can affect real data. Inspect dependencies and preserve data unless the user specifically authorizes an informed destructive action.
+
+## Future work / known limitations
+
+1. Verify Gmail delivery and complete signup in the deployed environment, including incorrect/expired/resend cases.
+2. Reconcile the local branch and production release carefully before future publishing; do not discard either side's work.
+3. Review the undeployed recovery work and its AWS quota, IAM, scheduling, and browser behavior independently before enabling it.
+4. Continue compatibility and security review of sharing, key authenticity, session persistence, metadata exposure, and password changes. Automated tests are not a security audit.
+5. Public links and shared-folder editing are deferred unless the user explicitly changes scope.

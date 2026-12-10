@@ -220,7 +220,7 @@ export class BackendStack extends cdk.Stack {
 
     const changePasswordLambda = new NodejsFunction(this, 'ChangePasswordHandler', {
       entry: path.join(__dirname, '../lambdas/change-password.ts'), handler: 'handler',
-      runtime: lambda.Runtime.NODEJS_24_X, environment, bundling, depsLockFilePath,
+      runtime: lambda.Runtime.NODEJS_24_X, environment: {...environment, VERIFICATION_TABLE: verificationTable.tableName}, bundling, depsLockFilePath,
     });
     const updateMetadataLambda = new NodejsFunction(this, 'UpdateMetadataHandler', {
       entry: path.join(__dirname, '../lambdas/update-metadata.ts'), handler: 'handler',
@@ -257,6 +257,7 @@ export class BackendStack extends cdk.Stack {
     usersTable.grantReadData(sharingLambda);
     usersTable.grantReadWriteData(vaultStateLambda);
     usersTable.grantReadWriteData(changePasswordLambda);
+    verificationTable.grantReadWriteData(changePasswordLambda);
     filesTable.grantWriteData(updateMetadataLambda);
 
     // ─── 5. Grant Permissions ───────────────────────────────────────────────

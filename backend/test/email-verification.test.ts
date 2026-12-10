@@ -6,7 +6,9 @@ jest.mock('nodemailer', () => ({ __esModule: true, default: {createTransport: je
 const sendMail = jest.fn();
 import { handler as requestCode } from '../lambdas/request-verification';
 import { handler as register } from '../lambdas/register';
-import { codeDigest } from '../lambdas/verification-utils';
+import { codeDigest, passwordChangeDigest, passwordChangeKey } from '../lambdas/verification-utils';
+import { signJwt } from '../lambdas/auth-utils';
+import * as bcrypt from 'bcryptjs';
 const db = mockClient(DynamoDBDocumentClient), ssm = mockClient(SSMClient);
 const email = 'person@example.com', code = '12345678';
 const event = (body: object) => ({body: JSON.stringify(body), headers: {}, requestContext: {identity: {sourceIp: '192.0.2.1'}}} as any);
@@ -17,7 +19,9 @@ beforeEach(() => {db.reset(); ssm.reset(); sendMail.mockReset().mockResolvedValu
 test('sends an eight-digit code and stores only its keyed digest', async () => {
   expect((await invoke(requestCode, {email: ' Person@example.com '})).statusCode).toBe(200);
   const message = sendMail.mock.calls[0][0];
+  expect(message.subject).toBe('Quantum Vault Verfication Code');
   const text = message.text;
+  expect(text).toContain('The code expires after 10 minutes.');
   const sentCode = text.match(/\b\d{8}\b/)?.[0];
   expect(sentCode).toBeDefined();
   const challenge = db.commandCalls(UpdateCommand)[1].args[0].input;
@@ -62,4 +66,20 @@ test('consumes the code atomically with account creation and prevents replay', a
   expect(actions[1].Put?.ConditionExpression).toContain('attribute_not_exists');
   expect(actions[1].Put?.Item?.emailVerified).toBe(true);
   expect((await invoke(register, registration)).statusCode).toBe(409);
+});
+
+test('password change sends a session-bound code only after checking the current password', async () => {
+  const token = signJwt({email}, process.env.JWT_SECRET!);
+  const authHash = 'a'.repeat(64);
+  db.on(GetCommand).resolves({Item: {email, passwordHash: await bcrypt.hash(authHash, 4)}});
+  const request = (hash: string) => (requestCode as any)({body: JSON.stringify({purpose: 'change-password', currentAuthHash: hash, email: 'attacker@example.com'}), headers: {authorization: `Bearer ${token}`}, requestContext: {identity: {sourceIp: '192.0.2.1'}}}, {}, () => {});
+  expect((await request('b'.repeat(64))).statusCode).toBe(401);
+  expect(sendMail).not.toHaveBeenCalled();
+  expect((await request(authHash)).statusCode).toBe(200);
+  const sent = sendMail.mock.calls[0][0];
+  expect(sent.to).toBe(email);
+  const sentCode = sent.text.match(/\b\d{8}\b/)[0];
+  const challenge = db.commandCalls(UpdateCommand).at(-1)!.args[0].input;
+  expect(challenge.Key?.id).toBe(passwordChangeKey(email));
+  expect(challenge.ExpressionAttributeValues?.[':hash']).toBe(passwordChangeDigest(email, sentCode, process.env.JWT_SECRET!, token));
 });

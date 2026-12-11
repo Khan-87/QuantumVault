@@ -14,3 +14,13 @@ export function codeDigest(email: string, code: string, secret: string): string 
 export const passwordChangeKey = (email: string) => `password-change#${email}`;
 export const passwordChangeDigest = (email: string, code: string, secret: string, token: string) =>
   createHmac('sha256', secret).update(`qv-password-change-v1\0${email}\0${token}\0${code}`).digest('hex');
+
+/** Recovery challenges are independent of registration and password-change codes. */
+export const passwordRecoveryKey = (email: string) => `password-recovery#${email}`;
+export const passwordRecoveryDigest = (email: string, code: string, secret: string) =>
+  createHmac('sha256', secret).update(`qv-password-recovery-v1\0${email}\0${code}`).digest('hex');
+
+/** Deletion codes cannot authorize any other operation and are bound to the session. */
+export const accountDeletionKey = (email: string) => `account-deletion#${email}`;
+export const accountDeletionDigest = (email: string, code: string, secret: string, token: string) =>
+  createHmac('sha256', secret).update(`qv-account-deletion-v1\0${email}\0${token}\0${code}`).digest('hex');

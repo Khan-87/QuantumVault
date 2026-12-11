@@ -201,3 +201,12 @@ html.light {
 .dark .qv-brand-mark { color: #e8ecf5; }
 .dark .qv-brand-dots { color: #3dd6f5; }
 .qv-brand-name { font-family: 'Inter', sans-serif; font-weight: 800; letter-spacing: -0.035em; line-height: 1; }
+
+/* Keep constrained options menus scrollable without visible scrollbar chrome. */
+.qv-menu {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+.qv-menu::-webkit-scrollbar { display: none; }
+.qv-menu > button { flex-shrink: 0; }

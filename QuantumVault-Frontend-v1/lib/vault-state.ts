@@ -37,7 +37,7 @@ export async function initializeVaultState(email: string, privateKey: Uint8Array
     const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12), additionalData: encoder.encode(email) }, derived, bytes.slice(12))
     loaded = JSON.parse(new TextDecoder().decode(plaintext))
     if (!loaded || typeof loaded !== 'object' || Array.isArray(loaded)) throw new Error('Invalid vault organization')
-  } else {
+  } else if (data.legacyMigrationAllowed !== false) {
     for (const storageKey of legacyKeys(email)) {
       const old = localStorage.getItem(storageKey)
       if (old) loaded[storageKey] = JSON.parse(old)
@@ -65,8 +65,8 @@ export function writeVaultValue(storageKey: string, value: unknown): void {
   const expected = generation
   tail = tail.then(async () => { if (expected === generation) await persist() })
 }
-async function persist() {
-  if (!key || !dirty || conflicted) return
+async function persist(confirmFileId?: string) {
+  if (!key || (!dirty && !confirmFileId) || conflicted) return
   const expected = generation
   const serialized = JSON.stringify(values)
   const capturedKey = key, capturedEmail = activeEmail, capturedHeaders = headers(), capturedRevision = revision
@@ -77,13 +77,18 @@ async function persist() {
     const encryptedState = uint8ToBase64(bytes)
     if (encryptedState.length > 200000) throw new Error('Folder and trash metadata is too large. Restore or remove some trash entries.')
     if (expected !== generation) return
-    const response = await fetch(endpoint, { method: 'PUT', headers: capturedHeaders, body: JSON.stringify({ encryptedState, revision: capturedRevision }) })
+    const url = confirmFileId ? `${process.env.NEXT_PUBLIC_API_URL || ''}files/${encodeURIComponent(confirmFileId)}/confirm` : endpoint
+    const response = await fetch(url, { method: confirmFileId ? 'POST' : 'PUT', headers: capturedHeaders, body: JSON.stringify(confirmFileId ? {vault: {encryptedState, revision: capturedRevision}} : { encryptedState, revision: capturedRevision }) })
     if (expected !== generation) return
     if (!response.ok) {
       if (response.status === 409) conflicted = true
       throw new Error((await response.json()).error || 'Could not save folders and trash')
     }
-    revision = (await response.json()).revision
+    const result = await response.json()
+    if (!Number.isSafeInteger(result.revision) || result.revision !== capturedRevision + 1) {
+      throw new Error('Server did not confirm the folder save. Reload before continuing.')
+    }
+    revision = result.revision
     failure = null
     dirty = JSON.stringify(values) !== serialized
     // Legacy copies are removed only once the cloud save succeeds.
@@ -91,6 +96,9 @@ async function persist() {
   } catch (error) {
     if (expected !== generation) return
     failure = error instanceof Error ? error.message : 'Vault changes are not saved'
+    // An ambiguous confirmation may have committed both records. Reload before
+    // any further snapshot write instead of overwriting that committed state.
+    if (confirmFileId) conflicted = true
   }
   if (expected === generation) announce()
 }
@@ -104,4 +112,17 @@ export async function flushVaultState(): Promise<void> {
 export function vaultStateRevision(): number {
   if (!key || !activeEmail || dirty || conflicted || failure) throw new Error('Save folder changes before sharing.')
   return revision
+}
+
+/** Serialize folder preparation and upload confirmation with every vault save. */
+export async function confirmUploadInVault(fileId: string, prepare: () => void): Promise<void> {
+  const expected = generation
+  const operation = tail.then(async () => {
+    if (expected !== generation || !key || conflicted) throw new Error('Reload your vault before completing this upload.')
+    prepare()
+    await persist(fileId)
+    if (expected !== generation || failure || conflicted) throw new Error(failure || 'Session changed during upload')
+  })
+  tail = operation.catch(() => {})
+  await operation
 }

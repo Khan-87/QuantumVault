@@ -6,3 +6,5 @@
 # Skip the Netlify Next.js plugin since we use static HTML export
 [build.environment]
   NETLIFY_NEXT_PLUGIN_SKIP = "true"
+
+  NEXT_PUBLIC_API_URL = "https://g0d5ca251b.execute-api.us-east-1.amazonaws.com/prod/"

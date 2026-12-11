@@ -3,6 +3,7 @@
 import { useState, useMemo, useEffect } from "react"
 import { cn } from "@/lib/utils"
 import { formatBytes } from "@/lib/mock-data"
+import { compareItems, type SortField, type SortDirection } from "@/lib/sort-items"
 import { type TrashItem } from "@/lib/trash-store"
 import { loadFolders } from "@/lib/folder-store"
 
@@ -24,6 +25,9 @@ export function DeletedFilesView({
   onEmptyTrash,
 }: DeletedFilesViewProps) {
   const [search, setSearch] = useState("")
+  const [sortField, setSortField] = useState<SortField>("modified")
+  const [sortDirection, setSortDirection] = useState<SortDirection>("desc")
+  function sortBy(field: SortField) { if (field === sortField) setSortDirection(value => value === "asc" ? "desc" : "asc"); else {setSortField(field); setSortDirection(field === "name" ? "asc" : "desc")} }
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [emptyModalOpen, setEmptyModalOpen] = useState(false)
   const [purgeTarget, setPurgeTarget] = useState<TrashItem | null>(null)
@@ -42,10 +46,10 @@ export function DeletedFilesView({
 
   // Filtered trash items
   const filtered = useMemo(() => {
-    if (!search.trim()) return trashItems
-    const q = search.toLowerCase()
-    return trashItems.filter((item) => item.name.toLowerCase().includes(q))
-  }, [trashItems, search])
+    const q = search.trim().toLowerCase()
+    return trashItems.filter(item => item.name.toLowerCase().includes(q)).sort((a, b) => compareItems(
+      {name: a.name, modified: a.deletedAt, size: a.size}, {name: b.name, modified: b.deletedAt, size: b.size}, sortField, sortDirection))
+  }, [trashItems, search, sortField, sortDirection])
 
   const totalBytes = useMemo(
     () => trashItems.reduce((acc, item) => acc + item.size, 0),
@@ -285,18 +289,12 @@ export function DeletedFilesView({
                     className="rounded border-outline-variant bg-surface-container-high text-primary focus:ring-0 cursor-pointer"
                   />
                 </th>
-                <th scope="col" className="py-3 px-4 font-label text-label-md">
-                  Name
-                </th>
+                <th scope="col" aria-sort={sortField === "name" ? (sortDirection === "asc" ? "ascending" : "descending") : "none"} className="py-3 px-4 font-label text-label-md"><button type="button" className="inline-flex items-center gap-1.5" onClick={() => sortBy("name")}>Name {sortField === "name" && <span aria-hidden="true">{sortDirection === "desc" ? "↓" : "↑"}</span>}</button></th>
                 <th scope="col" className="py-3 px-4 font-label text-label-md">
                   Original Location
                 </th>
-                <th scope="col" className="py-3 px-4 font-label text-label-md">
-                  Date Deleted
-                </th>
-                <th scope="col" className="py-3 px-4 font-label text-label-md">
-                  Size
-                </th>
+                <th scope="col" aria-sort={sortField === "modified" ? (sortDirection === "asc" ? "ascending" : "descending") : "none"} className="py-3 px-4 font-label text-label-md"><button type="button" className="inline-flex items-center gap-1.5" onClick={() => sortBy("modified")}>Date Deleted {sortField === "modified" && <span aria-hidden="true">{sortDirection === "desc" ? "↓" : "↑"}</span>}</button></th>
+                <th scope="col" aria-sort={sortField === "size" ? (sortDirection === "asc" ? "ascending" : "descending") : "none"} className="py-3 px-4 font-label text-label-md"><button type="button" className="inline-flex items-center gap-1.5" onClick={() => sortBy("size")}>Size {sortField === "size" && <span aria-hidden="true">{sortDirection === "desc" ? "↓" : "↑"}</span>}</button></th>
                 <th scope="col" className="py-3 px-4 text-right font-label text-label-md">
                   Actions
                 </th>

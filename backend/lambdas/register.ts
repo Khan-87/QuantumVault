@@ -1,6 +1,7 @@
 import { APIGatewayProxyHandler } from 'aws-lambda';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, UpdateCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { randomUUID } from 'crypto';
 import * as bcrypt from 'bcryptjs';
 import { CORS_HEADERS, signJwt } from './auth-utils';
 import { challengeKey, codeDigest, MAX_ATTEMPTS } from './verification-utils';
@@ -31,7 +32,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
       argon2Params,
       firstName,
       lastName,
-      verificationCode,
+      verificationCode, recoveryBackup, recoveryVerifier,
     } = JSON.parse(event.body);
 
     if (!email || !authHash || !salt) {
@@ -111,6 +112,16 @@ export const handler: APIGatewayProxyHandler = async (event) => {
       };
     }
 
+    // Optional for compatibility with the deployed older signup client.
+    if (recoveryBackup !== undefined || recoveryVerifier !== undefined) {
+      if (!recoveryBackup || recoveryBackup.version !== 1 ||
+          typeof recoveryBackup.ciphertext !== 'string' || Buffer.from(recoveryBackup.ciphertext, 'base64').length !== 2416 ||
+          typeof recoveryBackup.nonce !== 'string' || Buffer.from(recoveryBackup.nonce, 'base64').length !== 12 ||
+          typeof recoveryVerifier !== 'string' || !/^[a-f0-9]{64}$/i.test(recoveryVerifier)) {
+        return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Invalid recovery backup.' }) };
+      }
+    }
+    const recoveryFields = recoveryBackup ? { recoveryBackup, recoveryVerifierHash: await bcrypt.hash(recoveryVerifier, 10) } : {};
     const normalizedEmail = email.trim().toLowerCase();
     if (typeof verificationCode !== 'string' || !/^\d{8}$/.test(verificationCode)) {
       return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Enter the 8-digit verification code.' }) };
@@ -143,6 +154,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     }
 
     // Hash the authHash with bcrypt (double-hash defense)
+    const accountId = randomUUID();
     const saltRounds = 10;
     const authHashHashed = await bcrypt.hash(authHash, saltRounds);
 
@@ -153,7 +165,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
           ConditionExpression: 'codeHash = :hash AND expiresAt > :now AND attempts <= :limit',
           ExpressionAttributeValues: {':hash': expectedHash, ':now': Math.floor(Date.now() / 1000), ':limit': MAX_ATTEMPTS}} },
         { Put: { TableName: USERS_TABLE, ConditionExpression: 'attribute_not_exists(email)', Item: {
-          email: normalizedEmail,
+          email: normalizedEmail, accountId,
           pbkdf2Salt: salt,
           passwordHash: authHashHashed,
           kyberPublicKey: kyberPublicKey || '',
@@ -162,14 +174,14 @@ export const handler: APIGatewayProxyHandler = async (event) => {
           argon2Params: argon2Params || null,
           firstName: firstName || '',
           lastName: lastName || '',
-          storageUsed: 0,
+          storageUsed: 0, sessionVersion: 0, ...recoveryFields,
           createdAt: new Date().toISOString(),
           emailVerified: true,
         } } },
       ] })
     );
 
-    const token = signJwt({ email: normalizedEmail }, JWT_SECRET);
+    const token = signJwt({ email: normalizedEmail, accountId, sessionVersion: 0 }, JWT_SECRET);
 
     return {
       statusCode: 200,

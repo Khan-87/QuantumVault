@@ -6,8 +6,8 @@ jest.mock('nodemailer', () => ({ __esModule: true, default: {createTransport: je
 const sendMail = jest.fn();
 import { handler as requestCode } from '../lambdas/request-verification';
 import { handler as register } from '../lambdas/register';
-import { codeDigest, passwordChangeDigest, passwordChangeKey } from '../lambdas/verification-utils';
-import { signJwt } from '../lambdas/auth-utils';
+import { codeDigest, passwordChangeDigest, passwordChangeKey, passwordRecoveryKey, passwordRecoveryDigest } from '../lambdas/verification-utils';
+import { signJwt, verifyJwt } from '../lambdas/auth-utils';
 import * as bcrypt from 'bcryptjs';
 const db = mockClient(DynamoDBDocumentClient), ssm = mockClient(SSMClient);
 const email = 'person@example.com', code = '12345678';
@@ -31,7 +31,9 @@ test('sends an eight-digit code and stores only its keyed digest', async () => {
 });
 test('does not send to an already registered address', async () => {
   db.on(GetCommand).resolves({Item: {email}});
-  expect((await invoke(requestCode, {email})).statusCode).toBe(200);
+  const response = await invoke(requestCode, {email: ' Person@example.com '});
+  expect(response.statusCode).toBe(409);
+  expect(JSON.parse(response.body).error).toBe('Email already exists.');
   expect(sendMail).not.toHaveBeenCalled();
 });
 test('enforces resend and IP limits', async () => {
@@ -82,4 +84,45 @@ test('password change sends a session-bound code only after checking the current
   const challenge = db.commandCalls(UpdateCommand).at(-1)!.args[0].input;
   expect(challenge.Key?.id).toBe(passwordChangeKey(email));
   expect(challenge.ExpressionAttributeValues?.[':hash']).toBe(passwordChangeDigest(email, sentCode, process.env.JWT_SECRET!, token));
+});
+
+test('recovery sends a distinct code only for accounts with a recovery backup', async () => {
+  expect((await invoke(requestCode, {email, purpose: 'recover-password'})).statusCode).toBe(200);
+  expect(sendMail).not.toHaveBeenCalled();
+  db.reset(); db.on(GetCommand).resolves({Item: {email, recoveryBackup: {version: 1}}}); db.on(UpdateCommand).resolves({});
+  expect((await invoke(requestCode, {email, purpose: 'recover-password'})).statusCode).toBe(200);
+  const sent = sendMail.mock.calls[0][0];
+  const sentCode = sent.text.match(/\b\d{8}\b/)[0];
+  const challenge = db.commandCalls(UpdateCommand).at(-1)!.args[0].input;
+  expect(challenge.Key?.id).toBe(passwordRecoveryKey(email));
+  expect(challenge.ExpressionAttributeValues?.[':hash']).toBe(passwordRecoveryDigest(email, sentCode, process.env.JWT_SECRET!));
+  expect(sent.subject).toBe('QuantumVault password recovery code');
+});
+
+test('creates the recovery backup with the account and hashes its verifier', async () => {
+  const recoveryBackup = { version: 1, ciphertext: Buffer.alloc(2416).toString('base64'), nonce: Buffer.alloc(12).toString('base64') };
+  const recoveryVerifier = 'd'.repeat(64);
+  db.on(UpdateCommand).resolves({Attributes: {codeHash: codeDigest(email, code, process.env.JWT_SECRET!)}});
+  db.on(TransactWriteCommand).resolves({});
+  expect((await invoke(register, {...registration, recoveryBackup, recoveryVerifier})).statusCode).toBe(200);
+  const account = db.commandCalls(TransactWriteCommand)[0].args[0].input.TransactItems![1].Put!.Item!;
+  expect(account.recoveryBackup).toEqual(recoveryBackup);
+  expect(await bcrypt.compare(recoveryVerifier, account.recoveryVerifierHash)).toBe(true);
+  expect(account.recoveryVerifier).toBeUndefined();
+  expect(account.sessionVersion).toBe(0);
+});
+
+test('registering the same email after deletion creates a fresh identity and empty account', async () => {
+ db.on(UpdateCommand).resolves({Attributes:{codeHash:codeDigest(email,code,process.env.JWT_SECRET!)}});
+ db.on(TransactWriteCommand).resolves({});
+ const first=await invoke(register,registration);
+ expect(first.statusCode).toBe(200);
+ const second=await invoke(register,registration); // Users lookup is empty again after completed deletion.
+ expect(second.statusCode).toBe(200);
+ const accounts=db.commandCalls(TransactWriteCommand).map(c=>c.args[0].input.TransactItems![1].Put!.Item!);
+ expect(accounts[0].accountId).toBeTruthy();
+ expect(accounts[0].accountId).not.toBe(accounts[1].accountId);
+ expect(accounts[1]).toMatchObject({storageUsed:0,sessionVersion:0,email});
+ expect(accounts[1].vaultState).toBeUndefined();
+ expect(verifyJwt(JSON.parse(second.body).token,process.env.JWT_SECRET!)?.accountId).toBe(accounts[1].accountId);
 });

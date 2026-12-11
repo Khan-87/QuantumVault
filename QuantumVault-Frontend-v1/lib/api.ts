@@ -120,7 +120,9 @@ export async function registerUser(
   argon2Params: Argon2Params,
   verificationCode: string,
   firstName?: string,
-  lastName?: string
+  lastName?: string,
+  recoveryBackup?: import("./recovery-key").RecoveryBackup,
+  recoveryVerifier?: string
 ): Promise<{ token: string; email: string }> {
   const res = await fetch(`${API_URL}auth/register`, {
     method: 'POST',
@@ -136,6 +138,8 @@ export async function registerUser(
       verificationCode,
       firstName,
       lastName,
+      recoveryBackup,
+      recoveryVerifier,
     }),
   });
 
@@ -161,28 +165,42 @@ export async function requestVerificationCode(email: string): Promise<void> {
 
 // ─── 3. User Login (Zero-Knowledge) ─────────────────────────────────────────
 
-export async function loginUser(
-  email: string,
-  authHash: string
-): Promise<{
-  token: string;
-  email: string;
-  kyberPublicKey: string;
-  encryptedPrivateKey: string;
-  privateKeyNonce: string;
-}> {
+export interface LoginResult {
+  token: string; email: string; kyberPublicKey: string;
+  encryptedPrivateKey: string; privateKeyNonce: string;
+}
+export interface SigninChallenge { requiresTwoFactor: true; challengeId: string; expiresIn: number; emailRequired?: boolean; authenticatorRequired?: boolean }
+export type CompleteSigninChallenge = (challenge: SigninChallenge) => Promise<LoginResult>;
+
+export async function verifySigninCode(challengeId: string, code: string, authenticatorCode?: string): Promise<LoginResult> {
+  const res = await fetch(`${API_URL}auth/login`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({action: 'verify', challengeId, code, ...(authenticatorCode ? {authenticatorCode} : {})})});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Could not verify the code.');
+  return data;
+}
+
+export async function loginUser(email: string, authHash: string, completeChallenge?: CompleteSigninChallenge, sessionToken?: string): Promise<LoginResult> {
   const res = await fetch(`${API_URL}auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, authHash }),
+    method: 'POST', headers: sessionToken ? getAuthHeader(sessionToken) : {'Content-Type': 'application/json'},
+    body: JSON.stringify({ email, authHash, ...(sessionToken ? {action: 'reauthenticate'} : {}) }),
   });
-
-  if (!res.ok) {
-    const errorData = await res.json();
-    throw new Error(errorData.error || 'Login failed');
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Login failed');
+  if (data.requiresTwoFactor) {
+    if (!completeChallenge) throw new Error('Please sign in again to complete two-step verification.');
+    return completeChallenge(data);
   }
+  return data;
+}
 
-  return res.json();
+export async function twoStepSettings(token: string, data?: object): Promise<{emailEnabled?: boolean; authenticatorEnabled?: boolean; challengeId?: string; success?: boolean; provisioningUri?: string; backupCodes?: string[]; expiresIn?: number}> {
+  const res = await fetch(`${API_URL}auth/two-step`, {
+    method: data ? 'POST' : 'GET', headers: getAuthHeader(token), ...(data ? {body: JSON.stringify(data)} : {}),
+  });
+  const result = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(result.error || 'Two-step verification is not available yet.');
+  return result;
 }
 
 // ─── 4. Get User Files ──────────────────────────────────────────────────────
@@ -544,11 +562,11 @@ export async function downloadEncryptedFile(
 
 
 
-export async function verifyCurrentPassword(email: string, password: string): Promise<void> {
+export async function verifyCurrentPassword(email: string, password: string, token?: string): Promise<void> {
   const account = await fetchUserSalt(email);
   if (!account) throw new Error('Could not load account parameters');
   const current = await deriveWrappingKey(password, account.salt, account.argon2Params || DEFAULT_ARGON2_PARAMS);
-  const backup = await loginUser(email, current.authKey);
+  const backup = await loginUser(email, current.authKey, undefined, token);
   const privateKey = await restorePrivateKey(backup.encryptedPrivateKey, backup.privateKeyNonce, current.wrappingKey);
   zeroFill(privateKey);
 }
@@ -571,7 +589,7 @@ export async function changePassword(token: string, email: string, currentPasswo
   const account = await fetchUserSalt(email);
   if (!account) throw new Error('Could not load account parameters');
   const current = await deriveWrappingKey(currentPassword, account.salt, account.argon2Params || DEFAULT_ARGON2_PARAMS);
-  const backup = await loginUser(email, current.authKey);
+  const backup = await loginUser(email, current.authKey, undefined, token);
   const privateKey = await restorePrivateKey(backup.encryptedPrivateKey, backup.privateKeyNonce, current.wrappingKey);
   try {
     const salt = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');

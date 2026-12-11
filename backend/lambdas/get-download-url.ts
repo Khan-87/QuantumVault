@@ -4,7 +4,8 @@ import { createHash } from 'crypto';
 import { DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb';
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { CORS_HEADERS, ownerIdForEmail, verifyJwt } from './auth-utils';
+import { CORS_HEADERS, ownerIdForEmail, verifyAccountSession } from './auth-utils';
+import { permissionAllows } from './share-permissions';
 
 const ddbClient = new DynamoDBClient({});
 const docClient = DynamoDBDocumentClient.from(ddbClient);
@@ -33,7 +34,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     };
   }
 
-  const user = verifyJwt(authHeader.substring(7), JWT_SECRET);
+  const user = await verifyAccountSession(authHeader.substring(7), JWT_SECRET);
   if (!user?.email) {
     return {
       statusCode: 401,
@@ -65,7 +66,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
 
   try {
     const result = await docClient.send(
-      new GetCommand({ TableName: FILES_TABLE, Key: { fileId } })
+      new GetCommand({ TableName: FILES_TABLE, Key: { fileId }, ConsistentRead: true })
     );
 
     const file = result.Item;
@@ -77,11 +78,17 @@ export const handler: APIGatewayProxyHandler = async (event) => {
       };
     }
 
+    // A deletion reservation is the logical removal point. Do not issue new
+    // URLs while storage cleanup is pending, including to the owner.
+    if ((file.fileStatus === 'deleting' || file.fileStatus === 'deleted')) {
+      return { statusCode: 404, headers: CORS_HEADERS, body: JSON.stringify({ error: 'File not found' }) };
+    }
+
     let wrappedKey = file.wrappedKey;
     let ownerEmail: string | undefined;
-    if (file.ownerID !== ownerIdForEmail(user.email)) {
+    if (file.ownerID !== ownerIdForEmail(user.email, user.accountId)) {
       const share = await docClient.send(new GetCommand({ TableName: process.env.SHARES_TABLE, Key: { fileId, recipient: user.email.trim().toLowerCase() }, ConsistentRead: true }));
-      const direct = share.Item && share.Item.permission === 'view' && (!share.Item.expiresAt || share.Item.expiresAt > Date.now()) && file.ownerID === ownerIdForEmail(share.Item.ownerEmail || '') ? share.Item : undefined;
+      const direct = share.Item && typeof share.Item.permission === 'string' && permissionAllows(share.Item, 'preview')  ? share.Item : undefined;
       if (file.fileStatus !== 'uploaded') return { statusCode: 403, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Access denied' }) };
       if (direct) {
         wrappedKey = direct.wrappedKey; ownerEmail = direct.ownerEmail;
@@ -92,13 +99,17 @@ export const handler: APIGatewayProxyHandler = async (event) => {
         const folderShare = await docClient.send(new GetCommand({ TableName: process.env.FOLDER_SHARES_TABLE, Key: {shareId, recipient}, ConsistentRead: true }));
         const grant = await docClient.send(new GetCommand({ TableName: process.env.FOLDER_FILE_KEYS_TABLE, Key: {fileId, grantId}, ConsistentRead: true }));
         const folder = folderShare.Item;
-        if (!folder || !grant.Item || (folder.expiresAt && folder.expiresAt <= Date.now()) || file.ownerID !== ownerIdForEmail(folder.ownerEmail || '') || typeof folder.wrappedKey !== 'string' || grant.Item.shareKeyDigest !== createHash('sha256').update(folder.wrappedKey).digest('hex')) return { statusCode: 403, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Access denied' }) };
-        const owner = await docClient.send(new GetCommand({ TableName: process.env.USERS_TABLE, Key: { email: folder.ownerEmail }, ConsistentRead: true, ProjectionExpression: 'vaultRevision' }));
-        if (!owner.Item || !Number.isSafeInteger(folder.vaultRevision) || (owner.Item.vaultRevision || 0) !== folder.vaultRevision) return { statusCode: 403, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Access denied' }) };
+        if (!folder || !grant.Item || !permissionAllows(folder, 'preview') || typeof folder.wrappedKey !== 'string' || grant.Item.shareKeyDigest !== createHash('sha256').update(folder.wrappedKey).digest('hex')) return { statusCode: 403, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Access denied' }) };
+        const owner = await docClient.send(new GetCommand({ TableName: process.env.USERS_TABLE, Key: { email: folder.ownerEmail }, ConsistentRead: true, ProjectionExpression: 'vaultRevision, deletionState, accountId' }));
+        if (!owner.Item || owner.Item.deletionState || file.ownerID !== ownerIdForEmail(folder.ownerEmail, owner.Item.accountId) || !Number.isSafeInteger(folder.vaultRevision) || (owner.Item.vaultRevision || 0) !== folder.vaultRevision) return { statusCode: 403, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Access denied' }) };
         wrappedKey = grant.Item.wrappedKey; ownerEmail = folder.ownerEmail;
       }
     }
 
+    if (ownerEmail) {
+      const {Item: ownerAccount} = await docClient.send(new GetCommand({TableName: process.env.USERS_TABLE, Key: {email: ownerEmail}, ConsistentRead: true, ProjectionExpression: 'deletionState, accountId'}));
+      if (!ownerAccount || ownerAccount.deletionState || file.ownerID !== ownerIdForEmail(ownerEmail, ownerAccount.accountId)) return {statusCode: 403, headers: CORS_HEADERS, body: JSON.stringify({error: 'Access denied'})};
+    }
     if (!file.s3CiphertextKey) {
       return {
         statusCode: 409,
@@ -109,7 +120,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
 
     const downloadUrl = await getSignedUrl(
       s3Client,
-      new GetObjectCommand({ Bucket: BUCKET_NAME, Key: file.s3CiphertextKey }),
+      new GetObjectCommand({ Bucket: BUCKET_NAME, Key: file.s3CiphertextKey, ...(file.s3VersionId ? {VersionId: file.s3VersionId} : {}) }),
       { expiresIn: ownerEmail ? 60 : 900 }
     );
 

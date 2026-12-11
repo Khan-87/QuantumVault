@@ -1,15 +1,17 @@
+import { accountWriteClient } from './account-write-guard';
 import { APIGatewayProxyHandler } from 'aws-lambda';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, UpdateCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import * as bcrypt from 'bcryptjs';
-import { CORS_HEADERS, verifyJwt } from './auth-utils';
+import { CORS_HEADERS, verifyAccountSession } from './auth-utils';
 import { MAX_ATTEMPTS, passwordChangeDigest, passwordChangeKey } from './verification-utils';
-const db = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const baseDb = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const reply = (statusCode: number, body: object) => ({ statusCode, headers: CORS_HEADERS, body: JSON.stringify(body) });
 export const handler: APIGatewayProxyHandler = async event => {
   const token = (event.headers?.Authorization || event.headers?.authorization || '').replace(/^Bearer /, '');
-  const user = verifyJwt(token, process.env.JWT_SECRET!);
+  const user = await verifyAccountSession(token, process.env.JWT_SECRET!);
   if (!user?.email) return reply(401, { error: 'Invalid token' });
+  const db = accountWriteClient(baseDb, user!.email!, user!.sessionVersion ?? 0, user!.accountId);
   let stage = 'validate';
   try {
     const { currentAuthHash, authHash, salt, encryptedPrivateKey, privateKeyNonce, verificationCode, argon2Params: p } = JSON.parse(event.body || '{}');
@@ -28,7 +30,7 @@ export const handler: APIGatewayProxyHandler = async event => {
     let challenge;
     try {
       stage = 'verify-code';
-      challenge = await db.send(new UpdateCommand({TableName: process.env.VERIFICATION_TABLE, Key: {id: passwordChangeKey(user.email)}, UpdateExpression: 'ADD attempts :one', ConditionExpression: 'attribute_exists(codeHash) AND expiresAt > :now AND attempts < :limit', ExpressionAttributeValues: {':one': 1, ':now': now, ':limit': MAX_ATTEMPTS}, ReturnValues: 'ALL_NEW'}));
+      challenge = await baseDb.send(new UpdateCommand({TableName: process.env.VERIFICATION_TABLE, Key: {id: passwordChangeKey(user.email)}, UpdateExpression: 'ADD attempts :one', ConditionExpression: 'attribute_exists(codeHash) AND expiresAt > :now AND attempts < :limit', ExpressionAttributeValues: {':one': 1, ':now': now, ':limit': MAX_ATTEMPTS}, ReturnValues: 'ALL_NEW'}));
     } catch (error: any) {
       if (error?.name === 'ConditionalCheckFailedException') return reply(400, {error: 'Code expired or too many attempts. Request a new code.'});
       throw error;

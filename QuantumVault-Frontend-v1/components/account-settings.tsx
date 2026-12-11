@@ -1,5 +1,8 @@
 "use client"
+import { TwoStepSettings } from "./two-step-settings"
+import { DeleteAccount } from "./delete-account"
 import { useState } from "react"
+import { ForgotPassword } from "./recovery-forms"
 import { changePassword, requestPasswordChangeCode, verifyCurrentPassword } from "@/lib/api"
 import { Eye, EyeOff, KeyRound, RefreshCw, ShieldCheck, X } from "lucide-react"
 import { type Profile } from "@/lib/profile"
@@ -7,8 +10,8 @@ import { type NavView } from "@/components/sidebar"
 import { formatBytes, STORAGE_LIMIT } from "@/lib/mock-data"
 import { readVaultValue, writeVaultValue } from "@/lib/vault-state"
 
-export function AccountSettings({ email, profile, onSaveProfile, token, onPasswordChanged, view, used, breakdown }: {
-  email: string; profile: Profile; onSaveProfile: (value: Profile) => Promise<void>; token: string; onPasswordChanged: () => void; view: NavView; used: number; breakdown: {type: string; bytes: number}[]
+export function AccountSettings({ email, profile, onSaveProfile, token, onPasswordChanged, onAccountDeleted, view, used, breakdown }: {
+  email: string; profile: Profile; onSaveProfile: (value: Profile) => Promise<void>; token: string; onPasswordChanged: () => void; onAccountDeleted: () => void; view: NavView; used: number; breakdown: {type: string; bytes: number}[]
 }) {
   const [first, setFirst] = useState(profile.firstName)
   const [last, setLast] = useState(profile.lastName)
@@ -83,7 +86,7 @@ export function AccountSettings({ email, profile, onSaveProfile, token, onPasswo
     event.preventDefault(); setPasswordError(null)
     if (!current) { setPasswordError("Enter your current password."); return }
     setPasswordSaving(true)
-    try { await verifyCurrentPassword(email, current); setPasswordVerified(true) }
+    try { await verifyCurrentPassword(email, current, token); setPasswordVerified(true) }
     catch (e) { setPasswordError(e instanceof Error ? e.message : "Could not verify your password.") }
     finally { setPasswordSaving(false) }
   }
@@ -115,13 +118,14 @@ export function AccountSettings({ email, profile, onSaveProfile, token, onPasswo
     finally { setPasswordSaving(false) }
   }
   const input = "mt-1.5 w-full rounded-lg border border-outline-variant bg-surface-container px-3 py-2.5 text-sm outline-none focus:border-primary"
+  if (forgotPassword) return <ForgotPassword initialEmail={email} onBack={() => {setForgotPassword(false); closePasswordDialog()}} />
   return <section className="mx-auto w-full max-w-3xl space-y-6 py-3">
     <div><h1 className="font-headline text-2xl font-semibold">{view === 'profile' ? 'Your profile' : 'Settings'}</h1><p className="mt-1 text-sm text-on-surface-variant">{view === 'profile' ? 'Manage your personal information.' : 'Manage your account and password.'}</p></div>
     <form onSubmit={saveName} className="space-y-5 rounded-xl border border-outline-variant bg-surface-container-low p-6">
       <div className="flex items-center gap-4"><div className="flex size-14 items-center justify-center overflow-hidden rounded-full bg-primary-container text-xl font-semibold text-secondary">{avatar ? <img src={avatar} alt="Profile" className="size-full object-cover" /> : (first || email).charAt(0).toUpperCase()}</div><div><h2 className="font-semibold">Profile information</h2><label className="cursor-pointer text-sm text-secondary">Change picture<input type="file" accept="image/*" className="sr-only" onChange={event => uploadAvatar(event.target.files?.[0])} /></label></div></div>
       <div className="grid gap-4 sm:grid-cols-2"><label className="text-sm">First name<input value={first} onChange={e => setFirst(e.target.value)} maxLength={80} required className={input} /></label><label className="text-sm">Last name<input value={last} onChange={e => setLast(e.target.value)} maxLength={80} required className={input} /></label></div>
       <div><span className="text-sm">Email address</span><p className="mt-1 text-sm text-on-surface-variant">{email}</p></div>
-      <p className="text-sm text-on-surface-variant">{formatBytes(used)} of {formatBytes(STORAGE_LIMIT)} used · Plan details unavailable</p>
+      <p className="text-sm text-on-surface-variant">{formatBytes(used)} of {formatBytes(STORAGE_LIMIT)} used · Plan details · Future feature</p>
       <button disabled={profileSaving} className="ml-auto block rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{profileSaving ? 'Saving…' : 'Save changes'}</button>
     </form>
     {view !== 'profile' && <><div className="space-y-4">
@@ -138,10 +142,7 @@ export function AccountSettings({ email, profile, onSaveProfile, token, onPasswo
           <div><h2 id="password-dialog-title" className="text-xl font-semibold">{forgotPassword ? "Reset password" : passwordVerified ? "Change password" : "Verify it’s you"}</h2><p className="mt-1 break-all text-sm text-on-surface-variant">{email}</p></div>
           <button type="button" aria-label="Close" disabled={passwordSaving} onClick={closePasswordDialog} className="rounded p-1 text-on-surface-variant hover:bg-surface-container disabled:opacity-50"><X className="size-5" /></button>
         </div>
-        {forgotPassword ? <div className="mt-6 space-y-5">
-          <p className="text-sm">Password recovery by email is not available yet. Your password protects the key needed to open your files, so an email code alone cannot recover them.</p>
-          <button type="button" onClick={() => setForgotPassword(false)} className="rounded-lg border border-outline-variant px-4 py-2 text-sm">Back</button>
-        </div> : !passwordVerified ? <form onSubmit={authenticatePassword} className="mt-6 space-y-5">
+        {!passwordVerified ? <form onSubmit={authenticatePassword} className="mt-6 space-y-5">
           <p className="text-sm">To help keep your account safe, confirm it’s really you before continuing.</p>
           <label className="block text-sm font-medium">QuantumVault password
             <span className="relative block"><input autoFocus type={showCurrentPassword ? "text" : "password"} autoComplete="current-password" value={current} onChange={event => setCurrent(event.target.value)} className={`${input} pr-12`} />
@@ -176,7 +177,8 @@ export function AccountSettings({ email, profile, onSaveProfile, token, onPasswo
           </div>
         </form>}
       </div>
-    </div>}<div className="space-y-5 rounded-xl border border-outline-variant bg-surface-container-low p-6"><h2 className="font-semibold">Security</h2><p className="text-sm text-on-surface-variant">Two-factor authentication and active sessions · Coming soon</p><button disabled className="rounded border border-outline-variant px-3 py-2 text-sm opacity-50">Manage security · Coming soon</button></div><div className="space-y-4 rounded-xl border border-outline-variant bg-surface-container-low p-6"><h2 className="font-semibold">Notifications</h2><label className="flex items-center gap-2 text-sm text-on-surface-variant"><input type="checkbox" disabled /> Share notifications · Coming soon</label><label className="flex items-center gap-2 text-sm text-on-surface-variant"><input type="checkbox" disabled /> Storage warnings · Coming soon</label></div><div className="rounded-xl border border-outline-variant bg-surface-container-low p-6"><h2 className="font-semibold">Storage</h2><p className="mt-2 text-sm text-on-surface-variant">{formatBytes(used)} of {formatBytes(STORAGE_LIMIT)} used · Plan details unavailable</p><div className="mt-3 grid grid-cols-2 gap-2 text-sm">{breakdown.map(item => <p key={item.type} className="capitalize">{item.type}: {formatBytes(item.bytes)}</p>)}</div></div><div className="space-y-3 rounded-xl border border-outline-variant bg-surface-container-low p-6"><h2 className="font-semibold">Account</h2><p className="text-sm text-on-surface-variant">Data export and account deletion are coming soon.</p><div className="flex flex-wrap gap-3"><button disabled className="rounded border border-outline-variant px-3 py-2 text-sm opacity-50">Export data · Coming soon</button><button disabled className="rounded border border-outline-variant px-3 py-2 text-sm opacity-50">Delete account · Coming soon</button></div></div></>}
+    </div>}<TwoStepSettings email={email} token={token} onSessionEnded={onAccountDeleted} /><div className="rounded-xl border border-outline-variant bg-surface-container-low p-6"><h2 className="font-semibold">Storage</h2><p className="mt-2 text-sm text-on-surface-variant">{formatBytes(used)} of {formatBytes(STORAGE_LIMIT)} used · Plan details · Future feature</p><div className="mt-3 grid grid-cols-2 gap-2 text-sm">{breakdown.map(item => <p key={item.type} className="capitalize">{item.type}: {formatBytes(item.bytes)}</p>)}</div></div><div className="space-y-3 rounded-xl border border-outline-variant bg-surface-container-low p-6"><h2 className="font-semibold">Account</h2><p className="text-sm text-on-surface-variant">Data export is coming soon.</p><div className="flex flex-wrap gap-3"><button disabled className="rounded border border-outline-variant px-3 py-2 text-sm opacity-50">Export data · Coming soon</button></div></div></>}
+    <DeleteAccount token={token} email={email} onDeleted={onAccountDeleted} />
     {error && <p role="alert" className="text-sm text-error">{error}</p>}{message && <p role="status" className="text-sm text-secondary">{message}</p>}
   </section>
 }

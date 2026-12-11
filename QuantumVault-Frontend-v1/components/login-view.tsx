@@ -1,10 +1,13 @@
 "use client"
 
-import { useState } from "react"
+import { ForgotPassword, RecoveryKeyDownload } from "./recovery-forms"
+import { generateRecoveryKey } from "@/lib/recovery-key"
+import { useEffect, useRef, useState } from "react"
 import { Eye, EyeOff, Lock, Mail, User, Loader2 } from "lucide-react"
 import { openVaultSession } from "@/lib/auth-session"
 import { passwordPolicyError } from "@/lib/password-policy"
-import { requestVerificationCode } from "@/lib/api"
+import { SigninCodeForm } from "./signin-code-form"
+import { requestVerificationCode, verifySigninCode, type LoginResult, type SigninChallenge } from "@/lib/api"
 import { BrandMark } from "@/components/brand-mark"
 
 export function LoginView({
@@ -33,6 +36,17 @@ export function LoginView({
   const [verifying, setVerifying] = useState(false)
   const [verificationCode, setVerificationCode] = useState("")
   const [notice, setNotice] = useState("")
+  const [showRecoveryNotice, setShowRecoveryNotice] = useState(false)
+  const [recoveryKey, setRecoveryKey] = useState("")
+  const [recoverySaved, setRecoverySaved] = useState(false)
+  const [signinChallenge, setSigninChallenge] = useState<SigninChallenge | null>(null)
+  const pendingSignin = useRef<{resolve: (result: LoginResult) => void; reject: (error: Error) => void} | null>(null)
+  useEffect(() => () => {pendingSignin.current?.reject(new Error("Sign-in cancelled.")); pendingSignin.current = null}, [])
+  async function completeSigninCode(code: string, authenticatorCode: string) {
+    if (!signinChallenge || !pendingSignin.current) return
+    const result = await verifySigninCode(signinChallenge.challengeId, code, authenticatorCode)
+    pendingSignin.current.resolve(result); pendingSignin.current = null
+  }
   const policyError = isRegistering ? passwordPolicyError(password) : null
 
   async function sendCode() {
@@ -45,10 +59,11 @@ export function LoginView({
   async function verifyAndCreate(e: React.FormEvent) {
     e.preventDefault(); setError(null); setNotice("")
     if (!/^\d{8}$/.test(verificationCode)) { setError("Enter the 8-digit code from your email."); return }
+    if (!recoverySaved || !recoveryKey) { setError("Download and save your recovery key first."); return }
     setLoading(true)
     try {
-      const result = await openVaultSession(email, password, {firstName, lastName, verificationCode})
-      setPassword(""); setConfirmPassword(""); setVerificationCode("")
+      const result = await openVaultSession(email, password, {firstName, lastName, verificationCode, recoveryKey})
+      setPassword(""); setConfirmPassword(""); setVerificationCode(""); setRecoveryKey(""); setRecoverySaved(false)
       onSignIn(result.token, result.email, result.kyberPublicKey)
     } catch (err) { setError(err instanceof Error ? err.message : "Could not create your account.") }
     finally { setLoading(false) }
@@ -81,17 +96,27 @@ export function LoginView({
     setLoading(true)
 
     try {
-      if (isRegistering) { await sendCode(); return }
-      const result = await openVaultSession(email, password)
+      if (isRegistering) { if (!recoveryKey) setRecoveryKey(generateRecoveryKey()); await sendCode(); return }
+      const result = await openVaultSession(email, password, undefined, challenge => {
+        setSigninChallenge(challenge); setPassword("")
+        return new Promise<LoginResult>((resolve, reject) => { pendingSignin.current = {resolve, reject} })
+      })
       onSignIn(result.token, result.email, result.kyberPublicKey)
     } catch (err: any) {
       console.error(err)
       setError(err.message || "An authentication error occurred")
     } finally {
       if (!isRegistering) { setPassword(""); setConfirmPassword("") }
-      setLoading(false)
+      setLoading(false); setSigninChallenge(null)
     }
   }
+
+  if (signinChallenge) return <SigninCodeForm email={email} emailRequired={signinChallenge.emailRequired !== false} authenticatorRequired={signinChallenge.authenticatorRequired === true} onVerify={completeSigninCode} onCancel={() => {
+    pendingSignin.current?.reject(new Error("Sign-in cancelled. Enter your password to request a new code."))
+    pendingSignin.current = null; setSigninChallenge(null)
+  }} />
+
+  if (showRecoveryNotice) return <ForgotPassword initialEmail={email} onBack={() => setShowRecoveryNotice(false)} />
 
   if (verifying) return <main className="flex min-h-screen items-center justify-center bg-surface px-4 py-8"><div className="w-full max-w-md">
     <button type="button" disabled={loading} onClick={() => {setVerifying(false); setVerificationCode(""); setError(null); setNotice("")}} className="mb-4 text-sm text-secondary hover:underline">← Change account details</button>
@@ -102,7 +127,8 @@ export function LoginView({
         {notice && <p role="status" className="text-xs text-on-surface-variant">{notice}</p>}
         <label htmlFor="verificationCode" className="text-sm">Verification code</label>
         <input id="verificationCode" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" maxLength={8} required value={verificationCode} onChange={event => setVerificationCode(event.target.value.replace(/\D/g, ''))} disabled={loading} className="h-10 rounded-md border border-outline-variant bg-surface-container px-3 text-on-surface outline-none focus:border-primary" />
-        <button disabled={loading} className="h-10 rounded-md bg-primary font-medium text-on-primary disabled:opacity-50">{loading ? "Creating your account…" : "Verify and create account"}</button>
+        <RecoveryKeyDownload value={recoveryKey} saved={recoverySaved} onSaved={setRecoverySaved} />
+        <button disabled={loading || !recoverySaved} className="h-10 rounded-md bg-primary font-medium text-on-primary disabled:opacity-50">{loading ? "Creating your account…" : "Verify and create account"}</button>
       </form>
       <button type="button" disabled={loading} onClick={() => void sendCode()} className="mt-4 text-sm text-secondary underline disabled:opacity-50">Resend code</button>
     </div>
@@ -204,6 +230,10 @@ export function LoginView({
                   {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
                 </button>
               </div>
+              {!isRegistering && <div className="mt-1 text-right">
+                <button type="button" onClick={() => setShowRecoveryNotice(!showRecoveryNotice)} className="text-sm text-secondary hover:underline">Forgot password?</button>
+
+              </div>}
               {isRegistering && <p className="text-xs text-on-surface-variant">Use 12 or more characters, including uppercase and lowercase letters, a number, and a symbol.</p>}
               {password && policyError && <p role="status" className="text-xs text-error">{policyError}</p>}
             </div>

@@ -14,3 +14,7 @@ it('passes the verification code to registration and displays server failures', 
   await expect(registerUser('person@example.com', 'hash', 'salt', 'public', 'backup', 'nonce', {t: 3, m: 65536, p: 1, dkLen: 32}, '12345678')).rejects.toThrow('Incorrect code.')
   expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).verificationCode).toBe('12345678')
 })
+it('shows the existing-account message on signup', async () => {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({error: 'Email already exists.'}), {status: 409}))
+  await expect(requestVerificationCode('person@example.com')).rejects.toThrow('Email already exists.')
+})

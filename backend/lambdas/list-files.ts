@@ -1,7 +1,7 @@
 import { APIGatewayProxyHandler } from 'aws-lambda';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, QueryCommand } from '@aws-sdk/lib-dynamodb';
-import { CORS_HEADERS, ownerIdForEmail, verifyJwt } from './auth-utils';
+import { CORS_HEADERS, ownerIdForEmail, verifyAccountSession } from './auth-utils';
 
 const ddbClient = new DynamoDBClient({});
 const docClient = DynamoDBDocumentClient.from(ddbClient);
@@ -25,7 +25,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     };
   }
 
-  const user = verifyJwt(authHeader.substring(7), JWT_SECRET);
+  const user = await verifyAccountSession(authHeader.substring(7), JWT_SECRET);
   if (!user?.email) {
     return {
       statusCode: 401,
@@ -39,7 +39,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     if (event.queryStringParameters?.cursor) {
       try {
         cursor = JSON.parse(Buffer.from(event.queryStringParameters.cursor, 'base64url').toString('utf8'));
-        if (!cursor || typeof cursor.fileId !== 'string' || cursor.ownerID !== ownerIdForEmail(user.email)) throw new Error();
+        if (!cursor || typeof cursor.fileId !== 'string' || cursor.ownerID !== ownerIdForEmail(user.email, user.accountId)) throw new Error();
       } catch { return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Invalid cursor' }) }; }
     }
     const result = await docClient.send(
@@ -50,7 +50,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
         ExclusiveStartKey: cursor,
         KeyConditionExpression: 'ownerID = :ownerID',
         ExpressionAttributeValues: {
-          ':ownerID': ownerIdForEmail(user.email),
+          ':ownerID': ownerIdForEmail(user.email, user.accountId),
         },
         ProjectionExpression:
           'fileId, fileSize, encryptedMetadata, wrappedKey, fileStatus, uploadTimestamp, lastAccessedAt',
@@ -60,7 +60,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     return {
       statusCode: 200,
       headers: CORS_HEADERS,
-      body: JSON.stringify({ files: result.Items || [], cursor: result.LastEvaluatedKey ? Buffer.from(JSON.stringify(result.LastEvaluatedKey)).toString('base64url') : undefined }),
+      body: JSON.stringify({ files: (result.Items || []).filter(file => file.fileStatus !== 'deleted' && file.fileStatus !== 'deleting'), cursor: result.LastEvaluatedKey ? Buffer.from(JSON.stringify(result.LastEvaluatedKey)).toString('base64url') : undefined }),
     };
   } catch (error: any) {
     console.error('Error listing files:', error);

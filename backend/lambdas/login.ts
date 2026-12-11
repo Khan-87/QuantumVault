@@ -2,79 +2,51 @@ import { APIGatewayProxyHandler } from 'aws-lambda';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb';
 import * as bcrypt from 'bcryptjs';
-import { CORS_HEADERS, signJwt } from './auth-utils';
+import { CORS_HEADERS, signJwt, verifyAccountSession } from './auth-utils';
+import { normalizeEmail, validEmail } from './verification-utils';
+import { completeEmailChallenge, issueAuthenticatorChallenge, issueEmailChallenge, limitAuthentication, VerificationError } from './two-step-email';
 
-const ddbClient = new DynamoDBClient({});
-const docClient = DynamoDBDocumentClient.from(ddbClient);
-const USERS_TABLE = process.env.USERS_TABLE || 'QuantumVault-Users';
-const JWT_SECRET = process.env.JWT_SECRET;
-if (!JWT_SECRET) throw new Error('JWT_SECRET environment variable is required');
-
-export const handler: APIGatewayProxyHandler = async (event) => {
-  if (!event.body) {
-    return {
-      statusCode: 400,
-      headers: CORS_HEADERS,
-      body: JSON.stringify({ error: 'Request body is required' }),
-    };
-  }
-
+const db = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const reply = (statusCode: number, body: object) => ({ statusCode, headers: CORS_HEADERS, body: JSON.stringify(body) });
+function sessionResponse(user: Record<string, any>, token?: string) {
+  return reply(200, {
+    token: token || signJwt({ email: user.email, ...(user.accountId ? { accountId: user.accountId } : {}), sessionVersion: user.sessionVersion ?? 0 }, process.env.JWT_SECRET!),
+    email: user.email, kyberPublicKey: user.kyberPublicKey || '',
+    encryptedPrivateKey: user.encryptedPrivateKey || '', privateKeyNonce: user.privateKeyNonce || '',
+  });
+}
+export const handler: APIGatewayProxyHandler = async event => {
   try {
-    const { email, authHash } = JSON.parse(event.body);
-
-    if (!email || !authHash) {
-      return {
-        statusCode: 400,
-        headers: CORS_HEADERS,
-        body: JSON.stringify({ error: 'Email and authHash are required' }),
-      };
+    const data = JSON.parse(event.body || '{}');
+    const ip = event.requestContext?.identity?.sourceIp;
+    if (!ip) return reply(400, { error: 'Unable to verify this request.' });
+    await limitAuthentication(`signin-ip:${ip}`, 100);
+    if (data.action === 'verify') {
+      return sessionResponse(await completeEmailChallenge(data.challengeId, data.code || '', 'signin', undefined, undefined, data.authenticatorCode));
     }
-
-    const normalizedEmail = email.trim().toLowerCase();
-
-    // Fetch user from database
-    const result = await docClient.send(
-      new GetCommand({ TableName: USERS_TABLE, Key: { email: normalizedEmail } })
-    );
-
-    const user = result.Item;
-    if (!user) {
-      return {
-        statusCode: 401,
-        headers: CORS_HEADERS,
-        body: JSON.stringify({ error: 'Invalid email or password' }),
-      };
+    const email = normalizeEmail(data.email);
+    if (!validEmail(email) || typeof data.authHash !== 'string' || !/^[a-f0-9]{64}$/i.test(data.authHash))
+      return reply(400, { error: 'Invalid email or password' });
+    await limitAuthentication(`signin-account:${email}`);
+    const { Item: user } = await db.send(new GetCommand({ TableName: process.env.USERS_TABLE, Key: { email }, ConsistentRead: true }));
+    if (!user || user.deletionState || !await bcrypt.compare(data.authHash, user.passwordHash))
+      return reply(401, { error: 'Invalid email or password' });
+    // Reauthentication may reuse an already fully authenticated session, never extend it.
+    if (data.action === 'reauthenticate') {
+      const token = (event.headers?.Authorization || event.headers?.authorization || '').replace(/^Bearer /, '');
+      const session = await verifyAccountSession(token, process.env.JWT_SECRET!);
+      if (!session || session.email !== email || (session.accountId ?? null) !== (user.accountId ?? null) || (session.sessionVersion ?? 0) !== (user.sessionVersion ?? 0))
+        return reply(401, { error: 'Please sign in again.' });
+      return sessionResponse(user, token);
     }
-
-    // Verify authHash against stored bcrypt hash
-    const isValid = await bcrypt.compare(authHash, user.passwordHash);
-    if (!isValid) {
-      return {
-        statusCode: 401,
-        headers: CORS_HEADERS,
-        body: JSON.stringify({ error: 'Invalid email or password' }),
-      };
-    }
-
-    const token = signJwt({ email: normalizedEmail }, JWT_SECRET);
-
-    return {
-      statusCode: 200,
-      headers: CORS_HEADERS,
-      body: JSON.stringify({
-        token,
-        email: normalizedEmail,
-        kyberPublicKey: user.kyberPublicKey || '',
-        encryptedPrivateKey: user.encryptedPrivateKey || '',
-        privateKeyNonce: user.privateKeyNonce || '',
-      }),
-    };
+    if (user.totpEnabled && (!process.env.TOTP_MASTER_KEY || Buffer.byteLength(process.env.TOTP_MASTER_KEY) < 32)) return reply(403, { error: 'Authenticator verification is unavailable.' });
+    if (user.totpEnabled && !user.emailTwoFactor) return reply(200, await issueAuthenticatorChallenge({ ...user, email }));
+    if (user.emailTwoFactor) return reply(200, await issueEmailChallenge({ ...user, email }, 'signin'));
+    return sessionResponse({ ...user, email });
   } catch (error: any) {
-    console.error('Error during login:', error);
-    return {
-      statusCode: 500,
-      headers: CORS_HEADERS,
-      body: JSON.stringify({ error: 'Internal server error' }),
-    };
+    if (error instanceof VerificationError) return reply(error.status, { error: error.message });
+    if (error instanceof SyntaxError) return reply(400, { error: 'Invalid request.' });
+    console.error('Sign-in failed', { errorName: error?.name || 'UnknownError' });
+    return reply(503, { error: 'Could not sign in. Please try again.' });
   }
 };

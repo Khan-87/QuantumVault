@@ -1,14 +1,15 @@
+import { accountWriteClient } from './account-write-guard';
 import { APIGatewayProxyHandler } from 'aws-lambda';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { CORS_HEADERS, ownerIdForEmail, verifyJwt } from './auth-utils';
+import { CORS_HEADERS, ownerIdForEmail, verifyAccountSession } from './auth-utils';
 
 import { initializeUsage, STORAGE_QUOTA } from './storage-quota';
 
 const ddbClient = new DynamoDBClient({});
-const docClient = DynamoDBDocumentClient.from(ddbClient);
+const baseDb = DynamoDBDocumentClient.from(ddbClient);
 const s3Client = new S3Client({});
 
 const FILES_TABLE = process.env.FILES_TABLE || 'QuantumVault-Files';
@@ -42,7 +43,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     };
   }
 
-  const user = verifyJwt(authHeader.substring(7), JWT_SECRET);
+  const user = await verifyAccountSession(authHeader.substring(7), JWT_SECRET);
   if (!user?.email) {
     return {
       statusCode: 401,
@@ -50,6 +51,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
       body: JSON.stringify({ error: 'Invalid token' }),
     };
   }
+  const docClient = accountWriteClient(baseDb, user.email, user.sessionVersion ?? 0, user.accountId);
 
   if (!event.body) return badRequest('Request body is required');
 
@@ -75,7 +77,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
       return badRequest('wrappedKey must be a base64-encoded ML-KEM envelope');
     }
 
-    const ownerID = ownerIdForEmail(user.email);
+    const ownerID = ownerIdForEmail(user.email, user.accountId);
     const s3CiphertextKey = `vaults/${ownerID}/${fileId}/ciphertext.enc`;
 
     const ciphertextUrl = await getSignedUrl(
@@ -93,9 +95,9 @@ export const handler: APIGatewayProxyHandler = async (event) => {
     await docClient.send(
       new TransactWriteCommand({ TransactItems: [{ Update: {
         TableName: process.env.USERS_TABLE, Key: { email: user.email },
-        UpdateExpression: 'SET storageUsed = storageUsed + :size',
+        UpdateExpression: 'SET storageUsed = storageUsed + :size ADD pendingFileUploads :one',
         ConditionExpression: 'storageUsed <= :remaining',
-        ExpressionAttributeValues: { ':size': fileSize, ':remaining': STORAGE_QUOTA - fileSize },
+        ExpressionAttributeValues: { ':one': 1, ':size': fileSize, ':remaining': STORAGE_QUOTA - fileSize },
       } }, { Put: {
         TableName: FILES_TABLE,
         Item: {
@@ -106,6 +108,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
           wrappedKey,
           s3CiphertextKey,
           fileStatus: 'pending',
+          uploadReservation: true,
           uploadTimestamp: new Date().toISOString(),
         },
         // A client-generated UUID must never overwrite another record.
@@ -119,7 +122,7 @@ export const handler: APIGatewayProxyHandler = async (event) => {
       body: JSON.stringify({ fileId, uploadUrl: ciphertextUrl }),
     };
   } catch (error: any) {
-    if (error?.name === 'TransactionCanceledException') return { statusCode: 409, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Storage quota exceeded or file already exists' }) };
+    if (error?.name === 'TransactionCanceledException') return { statusCode: 409, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Upload could not start. Storage may be full or the file may already exist.' }) };
     if (error?.name === 'ConditionalCheckFailedException') {
       return {
         statusCode: 409,

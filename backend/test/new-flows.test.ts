@@ -13,7 +13,7 @@ const db = mockClient(DynamoDBDocumentClient);
 const email = 'alice@example.com';
 const token = signJwt({ email }, process.env.JWT_SECRET!);
 const event = (method: string, body?: any) => ({ httpMethod: method, headers: { Authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) }) as any;
-const call = (handler: any, evt: any) => handler(evt, {}, () => {});
+const call = (handler: any, evt: any) => { db.on(GetCommand, { ProjectionExpression: 'sessionVersion, deletionState, accountId' }).resolves({ Item: { sessionVersion: 0 } }); return handler(evt, {}, () => {}); };
 beforeEach(() => db.reset());
 describe('password backup changes', () => {
   const current = 'a'.repeat(64), next = 'b'.repeat(64);
@@ -36,11 +36,11 @@ describe('password backup changes', () => {
 });
 describe('encrypted organization', () => {
   it('rejects a conflicting change from another device', async () => {
-    db.on(UpdateCommand).rejects(Object.assign(new Error('conflict'), { name: 'ConditionalCheckFailedException' }));
+    db.on(TransactWriteCommand).rejects(Object.assign(new Error('conflict'), { name: 'TransactionCanceledException', CancellationReasons:[{Code:'ConditionalCheckFailed'}] }));
     db.on(GetCommand).resolves({});
     const result = await call(vaultState, event('PUT', { encryptedState: 'x'.repeat(100), revision: 1 }));
     expect(result.statusCode).toBe(409);
-    expect(db.commandCalls(UpdateCommand)[0].args[0].input.ConditionExpression).toContain('vaultRevision = :revision');
+    expect(db.commandCalls(TransactWriteCommand)[0].args[0].input.TransactItems![0].Update!.ConditionExpression).toContain('vaultRevision = :revision');
   });
 });
 describe('account registration', () => {
@@ -71,7 +71,7 @@ describe('encrypted filename update', () => {
     db.on(UpdateCommand).resolves({});
     const evt = { ...event('POST', { encryptedMetadata: 'x'.repeat(100), previousMetadata: 'old-ciphertext' }), pathParameters: { fileId: 'file-1' } };
     expect((await call(updateMetadata, evt)).statusCode).toBe(200);
-    const input = db.commandCalls(UpdateCommand)[0].args[0].input;
+    const input = db.commandCalls(TransactWriteCommand)[0].args[0].input.TransactItems![0].Update!;
     expect(input.ConditionExpression).toContain('ownerID = :owner');
     expect(input.ExpressionAttributeValues?.[':owner']).toBe(ownerIdForEmail(email));
     expect(input.ExpressionAttributeValues?.[':previous']).toBe('old-ciphertext');

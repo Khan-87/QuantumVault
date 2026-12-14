@@ -18,3 +18,9 @@ export function compareItems(a: SortableItem, b: SortableItem, field: SortField,
   if (!firstValid || !secondValid) return firstValid === secondValid ? nameOrder : firstValid ? -1 : 1
   return (first - second) * (direction === 'asc' ? 1 : -1) || nameOrder
 }
+
+/** Keep folders above files while sorting each group independently. */
+export function compareFoldersFirst(a: SortableItem & {isFolder: boolean}, b: SortableItem & {isFolder: boolean}, field: SortField, direction: SortDirection): number {
+  if (a.isFolder !== b.isFolder) return a.isFolder ? -1 : 1
+  return compareItems(a, b, field, direction)
+}

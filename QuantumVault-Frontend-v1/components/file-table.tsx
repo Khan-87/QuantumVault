@@ -6,7 +6,7 @@ import { createPortal } from "react-dom"
 import { type DetailsTarget } from "@/components/details-dialog"
 import { cn } from "@/lib/utils"
 import { formatBytes, type VaultFile } from "@/lib/mock-data"
-import { compareItems, type SortField, type SortDirection } from "@/lib/sort-items"
+import { compareItems, compareFoldersFirst, type SortField, type SortDirection } from "@/lib/sort-items"
 import { folderSizes } from "@/lib/folder-size"
 import { loadTrash } from "@/lib/trash-store"
 import {
@@ -171,10 +171,10 @@ export function FileTable({
     return [...result].sort((a, b) => compareItems({name: a.name, modified: a.updatedAt || a.createdAt, size: sizesByFolder[a.id]}, {name: b.name, modified: b.updatedAt || b.createdAt, size: sizesByFolder[b.id]}, sortField, sortDirection))
   }, [folders, currentFolderId, searchQuery, scope, opened, starred, sizesByFolder, sortField, sortDirection])
 
-  // Sort folders and files together so the visible order follows one selection.
-  const itemOrder = new Map([...visibleFolders.map(folder => ({key: `folder:${folder.id}`, name: folder.name, modified: folder.updatedAt || folder.createdAt, size: sizesByFolder[folder.id]})),
-    ...visibleFiles.map(file => ({key: `file:${file.id}`, name: file.name, modified: file.modifiedAt || file.uploadedAt, size: file.size}))]
-    .sort((a, b) => compareItems(a, b, sortField, sortDirection)).map((item, index) => [item.key, index]))
+  // Keep folders above files and apply the selected sort within each group.
+  const itemOrder = new Map([...visibleFolders.map(folder => ({key: `folder:${folder.id}`, isFolder: true, name: folder.name, modified: folder.updatedAt || folder.createdAt, size: sizesByFolder[folder.id]})),
+    ...visibleFiles.map(file => ({key: `file:${file.id}`, isFolder: false, name: file.name, modified: file.modifiedAt || file.uploadedAt, size: file.size}))]
+    .sort((a, b) => compareFoldersFirst(a, b, sortField, sortDirection)).map((item, index) => [item.key, index]))
   const orderElements = (a: React.ReactElement, b: React.ReactElement) => (itemOrder.get(String(a.key)) ?? 0) - (itemOrder.get(String(b.key)) ?? 0)
 
   function getFileBadge(name: string) {

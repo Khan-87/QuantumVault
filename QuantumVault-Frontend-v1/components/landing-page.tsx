@@ -1,6 +1,8 @@
 "use client"
 
 import Link from "next/link"
+import { useEffect } from "react"
+import { storagePlans } from "@/lib/storage-plans"
 import { articles } from "@/lib/articles"
 import { SiteHeader, SiteFooter } from "@/components/site-chrome"
 import { BrandMark } from "@/components/brand-mark"
@@ -44,6 +46,15 @@ function DashboardPreview() {
 }
 
 export function LandingPage({onAuth}: {onAuth: (mode: AuthMode) => void}) {
+  useEffect(() => {
+    const scrollToSection = () => {
+      const section = window.location.hash.slice(1)
+      if (['features', 'security', 'articles', 'pricing'].includes(section)) document.getElementById(section)?.scrollIntoView()
+    }
+    const frame = requestAnimationFrame(scrollToSection)
+    window.addEventListener('hashchange', scrollToSection)
+    return () => { cancelAnimationFrame(frame); window.removeEventListener('hashchange', scrollToSection) }
+  }, [])
   return <div className="qv-landing">
     <SiteHeader onAuth={onAuth} />
     <main id="top">
@@ -51,9 +62,16 @@ export function LandingPage({onAuth}: {onAuth: (mode: AuthMode) => void}) {
         <DashboardPreview />
       </section>
       <section id="features" className="landing-section landing-muted"><div className="landing-wrap"><div className="landing-section-heading"><span>FEATURES</span><h2>Everything you need, right where you need it.</h2><p>A simpler way to manage your files, with the tools you use every day.</p></div><div className="landing-features">{features.map(([icon,title,description]) => <article className="landing-feature" key={title}><span className="landing-feature-icon"><Icon name={icon} /></span><h3>{title}</h3><p>{description}</p></article>)}</div></div></section>
-      <section id="security" className="landing-section"><div className="landing-wrap landing-security"><div><span className="landing-eyebrow">SECURITY</span><h2>Built with the future in mind.</h2><p>Your files deserve protection that looks ahead. QuantumVault uses post-quantum cryptography as part of its approach to protecting stored files.</p><Link href="/how-it-works/">See how QuantumVault works <Icon name="arrow_forward" /></Link></div><div className="landing-security-card"><span className="landing-shield"><Icon name="shield_lock" /></span><h3>A zero-knowledge approach to your files.</h3><p>QuantumVault is designed to encrypt file contents in your browser before upload, so the storage service does not need access to their contents.</p></div></div></section>
-      <section id="articles" className="landing-section landing-muted"><div className="landing-wrap"><div className="landing-section-heading"><span>EXPLORE</span><h2>Learn more about your digital world.</h2><p>Clear, practical guides to cloud storage and the technology behind QuantumVault.</p></div><div className="article-grid">{articles.map(article => <article className="article-card" key={article.slug}><Link className="article-card-art" href={`/blog/${article.slug}/`} aria-label={`Read ${article.title}`}><span className="article-art-cloud"><Icon name={article.icon} /></span></Link><span className="article-card-label">{article.category}</span><h3><Link href={`/blog/${article.slug}/`}>{article.title}</Link></h3><p>{article.summary}</p><Link className="article-card-link" href={`/blog/${article.slug}/`}>Read article <Icon name="arrow_forward" /></Link></article>)}</div></div></section>
-      <section className="landing-section landing-wrap"><div className="landing-cta"><h2>Ready to bring your files together?</h2><p>Create your QuantumVault account to start uploading, organizing, and sharing your files in one calm workspace.</p><div className="landing-hero-actions"><button className="landing-button landing-cta-primary" onClick={() => onAuth("signup")}>Get started</button><button className="landing-button landing-cta-secondary" onClick={() => onAuth("signin")}>Sign in</button></div></div></section>
+      <section id="pricing" className="landing-section"><div className="landing-wrap">
+        <div className="landing-section-heading"><span>PRICING</span><h2>Space for the files that matter.</h2><p>Start with 5 GB free. Explore more room for your growing collection.</p></div>
+        <div className="landing-pricing-grid">
+          <article className="landing-pricing-card"><span className="landing-pricing-icon"><Icon name="cloud" /></span><h3>Free</h3><div className="landing-pricing-storage">5 GB</div><p>Get started with space for your essentials.</p><div className="landing-pricing-price">€0 <small>/ month</small></div><button className="landing-button landing-button-primary" onClick={() => onAuth("signup")}>Get started</button></article>
+          {storagePlans.map(plan => <article className="landing-pricing-card" key={plan.name}><span className="landing-pricing-icon"><Icon name={plan.icon} /></span><h3>{plan.name}</h3><div className="landing-pricing-storage">{plan.storage}</div><p>{plan.description}</p><div className="landing-pricing-price">€{plan.price} <small>/ month</small></div><button className="landing-button landing-button-secondary" disabled>Coming soon</button></article>)}
+        </div><p className="landing-pricing-note">Paid upgrades and payments are coming soon. Prices shown are proposed monthly prices.</p>
+      </div></section>
+      <section id="security" className="landing-section landing-muted"><div className="landing-wrap landing-security"><div><span className="landing-eyebrow">SECURITY</span><h2>Built with the future in mind.</h2><p>Your files deserve protection that looks ahead. QuantumVault uses post-quantum cryptography as part of its approach to protecting stored files.</p><Link href="/how-it-works/">See how QuantumVault works <Icon name="arrow_forward" /></Link></div><div className="landing-security-card"><span className="landing-shield"><Icon name="shield_lock" /></span><h3>A zero-knowledge approach to your files.</h3><p>QuantumVault is designed to encrypt file contents in your browser before upload, so the storage service does not need access to their contents.</p></div></div></section>
+      <section id="articles" className="landing-section"><div className="landing-wrap"><div className="landing-section-heading"><span>EXPLORE</span><h2>Learn more about your digital world.</h2><p>Clear, practical guides to cloud storage and the technology behind QuantumVault.</p></div><div className="article-grid">{articles.map(article => <article className="article-card" key={article.slug}><Link className="article-card-art" href={`/blog/${article.slug}/`} aria-label={`Read ${article.title}`}><span className="article-art-cloud"><Icon name={article.icon} /></span></Link><span className="article-card-label">{article.category}</span><h3><Link href={`/blog/${article.slug}/`}>{article.title}</Link></h3><p>{article.summary}</p><Link className="article-card-link" href={`/blog/${article.slug}/`}>Read article <Icon name="arrow_forward" /></Link></article>)}</div></div></section>
+      <section className="landing-section landing-wrap landing-final-cta"><div className="landing-cta"><h2>Ready to bring your files together?</h2><p>Create your QuantumVault account to start uploading, organizing, and sharing your files in one calm workspace.</p><div className="landing-hero-actions"><button className="landing-button landing-cta-primary" onClick={() => onAuth("signup")}>Get started</button><button className="landing-button landing-cta-secondary" onClick={() => onAuth("signin")}>Sign in</button></div></div></section>
     </main>
     <SiteFooter />
   </div>

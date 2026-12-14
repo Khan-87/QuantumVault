@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils"
 import { formatBytes, STORAGE_LIMIT } from "@/lib/mock-data"
 import { useState } from "react"
 import { BrandMark } from "@/components/brand-mark"
+import { StoragePlans } from "@/components/storage-plans"
 
 export type NavView = "home" | "all-files" | "recent" | "shared" | "starred" | "deleted-files" | "profile" | "settings"
 
@@ -36,9 +37,10 @@ export function Sidebar({ view, onChange, used, open, onClose }: {
         <div className="mb-3 flex items-center gap-2 text-sm font-medium"><span className="material-symbols-outlined text-lg text-secondary">cloud</span>Storage</div>
         <div className="h-1.5 overflow-hidden rounded-full bg-surface-container-highest"><div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, used / STORAGE_LIMIT * 100)}%` }} /></div>
         <p className="mt-2 text-xs text-on-surface-variant">{formatBytes(used)} of {formatBytes(STORAGE_LIMIT)} used</p>
-        <button type="button" className="mt-3 w-full rounded-lg bg-primary px-3 py-2 text-sm font-medium text-white hover:bg-secondary" onClick={() => setStorageInfoOpen(open => !open)} aria-expanded={storageInfoOpen}>Get more storage</button>
-        {storageInfoOpen && <p role="status" className="mt-2 text-xs text-on-surface-variant">Additional storage is not available yet.</p>}
+        <button type="button" className="mt-3 w-full rounded-lg bg-primary px-3 py-2 text-sm font-medium text-white hover:bg-secondary" onClick={() => {setStorageInfoOpen(true); onClose()}} aria-haspopup="dialog">Get more storage</button>
+
       </div>
     </aside>
+    {storageInfoOpen && <StoragePlans onClose={() => setStorageInfoOpen(false)} />}
   </>
 }

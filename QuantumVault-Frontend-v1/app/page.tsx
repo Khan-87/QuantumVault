@@ -20,9 +20,13 @@ export default function Page() {
   const [authMode, setAuthMode] = useState<"signin" | "signup" | null>(null)
   const [session, setSession] = useState<UserSession | null>(null)
   const [restoring, setRestoring] = useState(true)
+  const [landingSection, setLandingSection] = useState(false)
 
   useEffect(() => {
     let active = true
+    const syncSection = () => setLandingSection(['#features', '#security', '#articles', '#pricing'].includes(window.location.hash))
+    syncSection()
+    window.addEventListener('hashchange', syncSection)
     const url = new URL(window.location.href)
     const mode = url.searchParams.get("auth")
     if (mode === "signin" || mode === "signup") {
@@ -33,12 +37,17 @@ export default function Page() {
     void restorePersistedSession().then(saved => {
       if (active && saved) setSession(saved)
     }).finally(() => { if (active) setRestoring(false) })
-    return () => { active = false }
+    return () => { active = false; window.removeEventListener("hashchange", syncSection) }
   }, [])
 
   if (restoring) return <main className="flex min-h-screen items-center justify-center bg-surface text-on-surface">Opening your workspace…</main>
 
-  if (!session && !authMode) return <LandingPage onAuth={setAuthMode} />
+  if ((!session || landingSection) && !authMode) return <LandingPage onAuth={mode => {
+    if (session) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search)
+      setLandingSection(false)
+    } else setAuthMode(mode)
+  }} />
 
   if (!session) {
     return (

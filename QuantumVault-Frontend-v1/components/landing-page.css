@@ -38,3 +38,11 @@
 .light .preview-folders .material-symbols-outlined,.light .preview-files .material-symbols-outlined,.light .preview-upload .material-symbols-outlined,.light .preview-storage .material-symbols-outlined,.light .preview-panel-heading>span{color:#2563eb}
 .light .preview-folders .material-symbols-outlined:last-child,.light .preview-files .material-symbols-outlined:last-child{color:#61718b}
 .preview-brand .preview-brand-mark{width:22px;height:22px}
+
+#features, #security, #articles { scroll-margin-top: 85px; }
+
+#pricing{scroll-margin-top:85px}.landing-pricing-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px}.landing-pricing-card{display:flex;flex-direction:column;align-items:flex-start;padding:26px;border:1px solid var(--border);border-radius:24px;background:var(--panel)}.landing-pricing-icon{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:var(--accent);color:var(--blue)}.landing-pricing-card h3{margin:18px 0 8px}.landing-pricing-storage{font-size:30px;font-weight:700;color:var(--text)}.landing-pricing-card p{font-size:14px;min-height:48px;margin:10px 0 24px}.landing-pricing-price{font-size:26px;font-weight:700;color:var(--text);margin-top:auto}.landing-pricing-price small{font-size:13px;font-weight:400;color:var(--sub)}.landing-pricing-card button{width:100%;margin-top:20px}.landing-pricing-card button:disabled{opacity:.65;cursor:not-allowed}.landing-pricing-note{margin:20px 0 0;font-size:13px}@media(max-width:1000px){.landing-pricing-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.landing-pricing-grid{grid-template-columns:1fr}.landing-pricing-card p{min-height:0}}
+
+.landing-final-cta{padding-top:30px}
+
+.landing-footer{padding-top:40px;padding-bottom:24px}.site-footer-bottom{padding-top:18px}

@@ -1,4 +1,5 @@
 "use client"
+import { StoragePlans } from "./storage-plans"
 import { TwoStepSettings } from "./two-step-settings"
 import { DeleteAccount } from "./delete-account"
 import { useState } from "react"
@@ -13,6 +14,7 @@ import { readVaultValue, writeVaultValue } from "@/lib/vault-state"
 export function AccountSettings({ email, profile, onSaveProfile, token, onPasswordChanged, onAccountDeleted, view, used, breakdown }: {
   email: string; profile: Profile; onSaveProfile: (value: Profile) => Promise<void>; token: string; onPasswordChanged: () => void; onAccountDeleted: () => void; view: NavView; used: number; breakdown: {type: string; bytes: number}[]
 }) {
+  const [storagePlansOpen, setStoragePlansOpen] = useState(false)
   const [first, setFirst] = useState(profile.firstName)
   const [last, setLast] = useState(profile.lastName)
   const [current, setCurrent] = useState("")
@@ -177,7 +179,8 @@ export function AccountSettings({ email, profile, onSaveProfile, token, onPasswo
           </div>
         </form>}
       </div>
-    </div>}<TwoStepSettings email={email} token={token} onSessionEnded={onAccountDeleted} /><div className="rounded-xl border border-outline-variant bg-surface-container-low p-6"><h2 className="font-semibold">Storage</h2><p className="mt-2 text-sm text-on-surface-variant">{formatBytes(used)} of {formatBytes(STORAGE_LIMIT)} used · Plan details · Future feature</p><div className="mt-3 grid grid-cols-2 gap-2 text-sm">{breakdown.map(item => <p key={item.type} className="capitalize">{item.type}: {formatBytes(item.bytes)}</p>)}</div></div><div className="space-y-3 rounded-xl border border-outline-variant bg-surface-container-low p-6"><h2 className="font-semibold">Account</h2><p className="text-sm text-on-surface-variant">Data export is coming soon.</p><div className="flex flex-wrap gap-3"><button disabled className="rounded border border-outline-variant px-3 py-2 text-sm opacity-50">Export data · Coming soon</button></div></div></>}
+    </div>}<TwoStepSettings email={email} token={token} onSessionEnded={onAccountDeleted} /><div className="rounded-xl border border-outline-variant bg-surface-container-low p-6"><h2 className="font-semibold">Storage</h2><p className="mt-2 text-sm text-on-surface-variant">{formatBytes(used)} of {formatBytes(STORAGE_LIMIT)} used · Plan details · Future feature</p><div className="mt-3 grid grid-cols-2 gap-2 text-sm">{breakdown.map(item => <p key={item.type} className="capitalize">{item.type}: {formatBytes(item.bytes)}</p>)}</div><button type="button" aria-haspopup="dialog" onClick={() => setStoragePlansOpen(true)} className="mt-5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-secondary">Get more storage</button></div><div className="space-y-3 rounded-xl border border-outline-variant bg-surface-container-low p-6"><h2 className="font-semibold">Account</h2><p className="text-sm text-on-surface-variant">Data export is coming soon.</p><div className="flex flex-wrap gap-3"><button disabled className="rounded border border-outline-variant px-3 py-2 text-sm opacity-50">Export data · Coming soon</button></div></div></>}
+    {storagePlansOpen && <StoragePlans onClose={() => setStoragePlansOpen(false)} />}
     <DeleteAccount token={token} email={email} onDeleted={onAccountDeleted} />
     {error && <p role="alert" className="text-sm text-error">{error}</p>}{message && <p role="status" className="text-sm text-secondary">{message}</p>}
   </section>

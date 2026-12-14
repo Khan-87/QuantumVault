@@ -27,6 +27,7 @@ export default function HowItWorksPage() {
         <div className="guide-step-icon"><span className="material-symbols-outlined" aria-hidden="true">{step.icon}</span></div>
         <div><span className="guide-step-number">STEP {step.number}</span><h2>{step.title}</h2><p>{step.description}</p>{'note' in step && <p className="guide-note">{step.note}</p>}</div>
       </section>)}</div>
+      <div className="guide-download"><p>Want the full guide? Keep a copy to refer to whenever you need it.</p><a className="landing-button landing-button-primary" href="/QuantumVault-user-manual.pdf" download><span className="material-symbols-outlined" aria-hidden="true">download</span>Download user manual</a></div>
       <div className="guide-cta"><h2>Ready to get started?</h2><p>Bring your files together in your QuantumVault workspace.</p><div className="landing-hero-actions"><Link className="landing-button landing-button-primary" href="/?auth=signup">Get started <span className="material-symbols-outlined" aria-hidden="true">arrow_forward</span></Link><Link className="landing-button landing-button-secondary" href="/?auth=signin">Sign in</Link></div></div>
     </main>
     <SiteFooter />

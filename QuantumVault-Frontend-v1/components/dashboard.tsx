@@ -18,7 +18,7 @@ import { shareFolder, synchronizeFolderShares } from "@/lib/folder-share-sync"
 import { AccountSettings } from "@/components/account-settings"
 import { DeletedFilesView } from "@/components/deleted-files-view"
 import { formatBytes, type VaultFile, type FileType } from "@/lib/mock-data"
-import { folderSizes } from "@/lib/folder-size"
+import { ownedFolderSizes } from "@/lib/folder-size"
 import { canDownloadShare } from "@/lib/share-permissions"
 import { renameSessionFile, fetchUserFiles, resolveSessionFileRecords, uploadEncryptedFile, downloadSessionFile, previewSessionFile, deleteFile, fetchSharedFiles, fetchSentShareIds, type FileRecord, type SharedFile } from "@/lib/api"
 import { deriveDeterministicUUID } from "@/lib/crypto"
@@ -199,7 +199,7 @@ export function Dashboard({
   }
   const folderFileMap = loadFileFolderMap(session.email)
   const trashedIds = new Set(trashItems.map(item => item.id))
-  const sizesByFolder = folderSizes(loadFolders(session.email), Object.fromEntries(Object.entries(folderFileMap).filter(([id]) => !trashedIds.has(id))), Object.fromEntries(files.map(file => [file.id, file.size])))
+  const sizesByFolder = ownedFolderSizes(loadFolders(session.email), folderFileMap, files, trashedIds)
   const recentFolders = loadFolders(session.email).filter(folder => opened[`folder:${folder.id}`]).sort((a, b) => Date.parse(opened[`folder:${b.id}`]) - Date.parse(opened[`folder:${a.id}`])).slice(0, 5)
   function openFolder(id: string | null) {
     setCurrentFolderId(id)

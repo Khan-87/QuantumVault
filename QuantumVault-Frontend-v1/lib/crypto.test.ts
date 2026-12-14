@@ -198,7 +198,7 @@ describe("blob structure", () => {
   it("blob hides payload size inside a fixed padding block", async () => {
     const { publicKey } = await generateKeyPair()
     const plaintext = randomBuffer(1000)
-    const { blob, dek, compressed } = await encryptFile(
+    const { blob, dek } = await encryptFile(
       plaintext, "test.bin", publicKey, randomUUID(), randomUUID(),
     )
     zeroFill(dek)

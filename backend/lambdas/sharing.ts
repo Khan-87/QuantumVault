@@ -1,7 +1,7 @@
 import { accountWriteClient } from './account-write-guard';
 import { APIGatewayProxyHandler } from 'aws-lambda';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, PutCommand, DeleteCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, DeleteCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { CORS_HEADERS, ownerIdForEmail, verifyAccountSession } from './auth-utils';
 import { permissionAllows } from './share-permissions';
 

@@ -12,7 +12,6 @@ const baseDb = DynamoDBDocumentClient.from(ddbClient);
 const s3Client = new S3Client({});
 
 const FILES_TABLE = process.env.FILES_TABLE || 'QuantumVault-Files';
-const BUCKET_NAME = process.env.BUCKET_NAME || '';
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) throw new Error('JWT_SECRET environment variable is required');
 

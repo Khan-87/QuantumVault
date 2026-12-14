@@ -268,7 +268,7 @@ export async function uploadEncryptedFile(
   file: File,
   kyberPublicKey: Uint8Array,
   ownerId: string,
-  vaultKey?: CryptoKey,
+  _vaultKey?: CryptoKey, // Retained for positional compatibility with callers.
   onProgress?: ProgressCallback,
   signal?: AbortSignal,
   confirmInFolder?: (fileId: string) => Promise<void>,
@@ -447,7 +447,7 @@ export async function getDecryptedFileBuffer(
   defaultFileName: string,
   kyberPrivateKey: Uint8Array,
   ownerId: string,
-  vaultKey?: CryptoKey,
+  _vaultKey?: CryptoKey, // Retained for positional compatibility with callers.
   encryptedMetadataStr?: string,
   shareKey?: WrappedKey,
   folderId?: string

@@ -16,3 +16,18 @@ export function folderSizes(folders: Folder[], fileFolders: Record<string, strin
   }
   return totals
 }
+
+/** Calculate owned-folder totals using only files currently in the active vault. */
+export function ownedFolderSizes(
+  folders: Folder[],
+  fileFolders: Record<string, string>,
+  files: ReadonlyArray<{id: string; size: number | null}>,
+  trashedIds: ReadonlySet<string>,
+): Record<string, number | null> {
+  const activeFiles = files.filter(file => !trashedIds.has(file.id))
+  const activeLocations = Object.fromEntries(
+    activeFiles.filter(file => fileFolders[file.id]).map(file => [file.id, fileFolders[file.id]]),
+  )
+  const sizes = Object.fromEntries(activeFiles.map(file => [file.id, file.size]))
+  return folderSizes(folders, activeLocations, sizes)
+}

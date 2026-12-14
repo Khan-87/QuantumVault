@@ -16,7 +16,6 @@ export default function ArticlesPage() {
     <main className="landing-wrap articles-main">
       <Link href="/" className="articles-back">← Back to home</Link>
       <div className="articles-intro">
-        <span className="landing-eyebrow">EXPLORE</span>
         <h1>Learn more about your digital world.</h1>
         <p>Clear, practical guides to cloud storage and the technology behind QuantumVault.</p>
       </div>

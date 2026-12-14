@@ -6,8 +6,8 @@ import { createPortal } from "react-dom"
 import { type DetailsTarget } from "@/components/details-dialog"
 import { cn } from "@/lib/utils"
 import { formatBytes, type VaultFile } from "@/lib/mock-data"
-import { compareItems, compareFoldersFirst, type SortField, type SortDirection } from "@/lib/sort-items"
-import { folderSizes } from "@/lib/folder-size"
+import { compareItems, type SortField, type SortDirection } from "@/lib/sort-items"
+import { ownedFolderSizes } from "@/lib/folder-size"
 import { loadTrash } from "@/lib/trash-store"
 import {
   type Folder,
@@ -128,17 +128,23 @@ export function FileTable({
   const folders = loadFolders(userEmail)
   const fileFolderMap = loadFileFolderMap(userEmail)
   const trashIds = new Set(loadTrash(userEmail).map(file => file.id))
-  const sizesByFolder = folderSizes(folders, Object.fromEntries(Object.entries(fileFolderMap).filter(([id]) => !trashIds.has(id))), Object.fromEntries(files.map(file => [file.id, file.size])))
+  const sizesByFolder = ownedFolderSizes(folders, fileFolderMap, files, trashIds)
 
   const currentFolder = folders.find((f) => f.id === currentFolderId)
   const breadcrumbs: Folder[] = []
   const visited = new Set<string>()
   let crumb = currentFolder
-  while (crumb && !visited.has(crumb.id)) { breadcrumbs.unshift(crumb); visited.add(crumb.id); crumb = folders.find(folder => folder.id === crumb?.parentId) }
+  while (crumb && !visited.has(crumb.id)) {
+    breadcrumbs.unshift(crumb)
+    visited.add(crumb.id)
+    crumb = folders.find(folder => folder.id === crumb?.parentId)
+  }
 
   // Visible files in current view
   const visibleFiles = useMemo(() => {
-    let result = scope === "starred" ? files.filter(file => starred.includes(file.id)) : scope === "shared" ? [] : files
+    let result = files
+    if (scope === "starred") result = files.filter(file => starred.includes(file.id))
+    else if (scope === "shared") result = []
 
     // Filter by folder if not searching
     if (!searchQuery && scope === "all-files") {
@@ -151,14 +157,18 @@ export function FileTable({
 
     if (typeFilter !== "all") result = result.filter(file => file.type === typeFilter)
 
-
     // Filter by search query
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase()
       result = result.filter((f) => f.name.toLowerCase().includes(q))
     }
 
-    return [...result].sort((a, b) => compareItems({name: a.name, modified: a.modifiedAt || a.uploadedAt, size: a.size}, {name: b.name, modified: b.modifiedAt || b.uploadedAt, size: b.size}, sortField, sortDirection))
+    return [...result].sort((a, b) => compareItems(
+      {name: a.name, modified: a.modifiedAt || a.uploadedAt, size: a.size},
+      {name: b.name, modified: b.modifiedAt || b.uploadedAt, size: b.size},
+      sortField,
+      sortDirection,
+    ))
   }, [files, currentFolderId, fileFolderMap, searchQuery, scope, starred, typeFilter, sortField, sortDirection])
 
   const visibleFolders = useMemo(() => {
@@ -168,13 +178,19 @@ export function FileTable({
     else if (scope !== "all-files") return []
     else if (!searchQuery.trim()) result = result.filter(folder => (folder.parentId ?? null) === currentFolderId)
     if (searchQuery.trim()) result = result.filter(folder => folder.name.toLowerCase().includes(searchQuery.trim().toLowerCase()))
-    return [...result].sort((a, b) => compareItems({name: a.name, modified: a.updatedAt || a.createdAt, size: sizesByFolder[a.id]}, {name: b.name, modified: b.updatedAt || b.createdAt, size: sizesByFolder[b.id]}, sortField, sortDirection))
+    return [...result].sort((a, b) => compareItems(
+      {name: a.name, modified: a.updatedAt || a.createdAt, size: sizesByFolder[a.id]},
+      {name: b.name, modified: b.updatedAt || b.createdAt, size: sizesByFolder[b.id]},
+      sortField,
+      sortDirection,
+    ))
   }, [folders, currentFolderId, searchQuery, scope, opened, starred, sizesByFolder, sortField, sortDirection])
 
-  // Keep folders above files and apply the selected sort within each group.
-  const itemOrder = new Map([...visibleFolders.map(folder => ({key: `folder:${folder.id}`, isFolder: true, name: folder.name, modified: folder.updatedAt || folder.createdAt, size: sizesByFolder[folder.id]})),
-    ...visibleFiles.map(file => ({key: `file:${file.id}`, isFolder: false, name: file.name, modified: file.modifiedAt || file.uploadedAt, size: file.size}))]
-    .sort((a, b) => compareFoldersFirst(a, b, sortField, sortDirection)).map((item, index) => [item.key, index]))
+  // Each group is already sorted; concatenating keeps folders above files.
+  const itemOrder = new Map([
+    ...visibleFolders.map(folder => `folder:${folder.id}`),
+    ...visibleFiles.map(file => `file:${file.id}`),
+  ].map((key, index) => [key, index]))
   const orderElements = (a: React.ReactElement, b: React.ReactElement) => (itemOrder.get(String(a.key)) ?? 0) - (itemOrder.get(String(b.key)) ?? 0)
 
   function getFileBadge(name: string) {

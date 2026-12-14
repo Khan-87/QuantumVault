@@ -27,7 +27,9 @@ export const handler: APIGatewayProxyHandler = async event => {
     const email = normalizeEmail(data.email);
     if (!validEmail(email) || typeof data.authHash !== 'string' || !/^[a-f0-9]{64}$/i.test(data.authHash))
       return reply(400, { error: 'Invalid email or password' });
-    await limitAuthentication(`signin-account:${email}`);
+    // Keep guessing budgets scoped to the source as well as the account.
+    // Otherwise an unauthenticated caller can lock every other IP out of an account.
+    await limitAuthentication(`signin-account-ip:${JSON.stringify([email, ip])}`);
     const { Item: user } = await db.send(new GetCommand({ TableName: process.env.USERS_TABLE, Key: { email }, ConsistentRead: true }));
     if (!user || user.deletionState || !await bcrypt.compare(data.authHash, user.passwordHash))
       return reply(401, { error: 'Invalid email or password' });

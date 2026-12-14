@@ -1,43 +1,30 @@
-import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
-
-const mocks = vi.hoisted(() => ({ initialize: vi.fn(), clear: vi.fn(), setKey: vi.fn(), privateKey: new Uint8Array([1, 2, 3]) }))
-vi.mock('./vault-state', () => ({ initializeVaultState: mocks.initialize, clearVaultState: mocks.clear }))
-vi.mock('./session-keys', () => ({ sessionPrivateKey: () => mocks.privateKey, setSessionPrivateKey: mocks.setKey }))
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearPersistedSession, persistSession, restorePersistedSession } from './persisted-session'
 
-const token = (expiry: number) => `header.${btoa(JSON.stringify({ exp: expiry }))}.signature`
-describe('tab session persistence', () => {
+describe('in-memory vault session', () => {
   let data: Map<string, string>
   beforeEach(() => {
-    vi.clearAllMocks(); data = new Map()
+    data = new Map()
     vi.stubGlobal('sessionStorage', { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => data.set(key, value), removeItem: (key: string) => data.delete(key) })
-    mocks.initialize.mockResolvedValue(undefined)
   })
   afterEach(() => vi.unstubAllGlobals())
-  it('restores the vault and key after a refresh, without storing the password', async () => {
-    const session = { token: token(Date.now() / 1000 + 300), email: 'owner@example.com', kyberPublicKey: new Uint8Array([4, 5]) }
-    persistSession(session)
-    expect([...data.values()][0]).not.toContain('password')
-    expect(await restorePersistedSession()).toEqual(session)
-    expect(mocks.initialize).toHaveBeenCalledWith(session.email, new Uint8Array([1, 2, 3]), session.token)
-    expect(mocks.setKey).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]))
-  })
-  it('does not restore an expired session', async () => {
-    persistSession({ token: token(Date.now() / 1000 - 1), email: 'owner@example.com', kyberPublicKey: new Uint8Array([4]) })
-    expect(await restorePersistedSession()).toBeNull()
-    expect(mocks.initialize).not.toHaveBeenCalled()
+  it('does not save a token or key after sign-in', () => {
+    persistSession({token:'synthetic-token', email:'test@example.invalid', kyberPublicKey:new Uint8Array([1, 2, 3])})
     expect(data.size).toBe(0)
   })
-  it('clears the stored session on sign-out', async () => {
-    persistSession({ token: token(Date.now() / 1000 + 300), email: 'owner@example.com', kyberPublicKey: new Uint8Array([4]) })
-    clearPersistedSession()
+  it('deletes old sessions containing private keys rather than restoring them on reload', async () => {
+    data.set('qv-tab-session-v1', JSON.stringify({token:'synthetic-token', privateKey:'synthetic-private-key'}))
     expect(await restorePersistedSession()).toBeNull()
+    expect(data.size).toBe(0)
   })
-  it('keeps the saved session for retry if the backend is temporarily unavailable', async () => {
-    persistSession({ token: token(Date.now() / 1000 + 300), email: 'owner@example.com', kyberPublicKey: new Uint8Array([4]) })
-    mocks.initialize.mockRejectedValueOnce(new Error('offline'))
+  it('clears an older session on sign-out', () => {
+    data.set('qv-tab-session-v1', 'legacy')
+    clearPersistedSession()
+    expect(data.size).toBe(0)
+  })
+  it('allows sign-in when browser storage is unavailable', async () => {
+    vi.stubGlobal('sessionStorage', {removeItem: () => {throw new Error('unavailable')}})
     expect(await restorePersistedSession()).toBeNull()
-    expect(data.size).toBe(1)
-    expect(mocks.setKey).not.toHaveBeenCalled()
+    expect(() => persistSession({token:'', email:'', kyberPublicKey:new Uint8Array()})).not.toThrow()
   })
 })

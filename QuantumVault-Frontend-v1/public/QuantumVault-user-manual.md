@@ -9,7 +9,7 @@ A simple guide to keeping your files organized and accessible.
 3. Check your email for the verification code and enter it on the website. Check your spam folder if the message does not arrive.
 4. Download your recovery key, save it somewhere private outside QuantumVault, and confirm that you have saved it. Then choose **Verify and create account**.
 
-Keep your password and recovery key safe. If you forget your password, you need your recovery key and access to your email to reset it. Without your password or recovery key, your encrypted files cannot be recovered. Accounts created before recovery was introduced may not have a recovery key.
+Keep your password and recovery key safe. If you forget your password, you need your recovery key and access to your email to reset it. Without your password or recovery key, your encrypted files cannot be recovered.
 
 ## 2. Sign in
 

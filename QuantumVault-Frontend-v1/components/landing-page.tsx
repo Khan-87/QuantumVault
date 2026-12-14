@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useEffect } from "react"
-import { storagePlans } from "@/lib/storage-plans"
+import { storagePlans } from "@/lib/mock-data"
 import { articles } from "@/lib/articles"
 import { SiteHeader, SiteFooter } from "@/components/site-chrome"
 import { BrandMark } from "@/components/brand-mark"

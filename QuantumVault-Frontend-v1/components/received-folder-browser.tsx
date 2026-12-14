@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import { fetchFolderFileRecord, type ReceivedFolderShare } from "@/lib/folder-share-api"
 import { formatBytes } from "@/lib/mock-data"
 import { type FileRecord } from "@/lib/api"
-import { folderSizes } from "@/lib/folder-size"
+import { folderSizes } from "@/lib/folder-store"
 import { canDownloadShare } from "@/lib/share-permissions"
 
 /** Displays only the folders and files in the decrypted share manifest. */

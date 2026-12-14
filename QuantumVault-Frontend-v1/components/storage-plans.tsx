@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react"
 import { createPortal } from "react-dom"
 
-import { storagePlans } from "@/lib/storage-plans"
+import { storagePlans } from "@/lib/mock-data"
 
 export function StoragePlans({ onClose }: { onClose: () => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null)

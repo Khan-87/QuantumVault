@@ -7,7 +7,7 @@ import { type DetailsTarget } from "@/components/details-dialog"
 import { cn } from "@/lib/utils"
 import { formatBytes, type VaultFile } from "@/lib/mock-data"
 import { compareItems, type SortField, type SortDirection } from "@/lib/sort-items"
-import { ownedFolderSizes } from "@/lib/folder-size"
+import { ownedFolderSizes } from "@/lib/folder-store"
 import { loadTrash } from "@/lib/trash-store"
 import {
   type Folder,

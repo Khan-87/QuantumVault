@@ -5,8 +5,7 @@ import { SSMClient, GetParameterCommand } from '@aws-sdk/client-ssm';
 import nodemailer from 'nodemailer';
 import { newSigninChallengeId, newSigninEmailCode, signinChallengeKey, signinEmailDigest, matchesSigninEmailDigest } from './signin-verification';
 import { CODE_LIFETIME_SECONDS, MAX_ATTEMPTS } from './verification-utils';
-import { verifyAuthenticatorProof } from './authenticator-verification';
-import { authenticatorTransactionUpdate } from './authenticator-transaction';
+import { verifyAuthenticatorProof, authenticatorTransactionUpdate } from './authenticator-verification';
 
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const ssm = new SSMClient({});

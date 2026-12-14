@@ -21,6 +21,7 @@ export default function Page() {
   const [session, setSession] = useState<UserSession | null>(null)
   const [restoring, setRestoring] = useState(true)
   const [landingSection, setLandingSection] = useState(false)
+  const [signInNotice, setSignInNotice] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
@@ -53,9 +54,11 @@ export default function Page() {
     return (
       <LoginView
         initialMode={authMode ?? "signin"}
-        onBack={() => setAuthMode(null)}
+        notice={signInNotice}
+        onBack={() => { setSignInNotice(null); setAuthMode(null) }}
         onSignIn={(token, email, kyberPublicKey) => {
           const nextSession = { token, email, kyberPublicKey }
+          setSignInNotice(null)
           persistSession(nextSession)
           setSession(nextSession)
         }}
@@ -67,6 +70,12 @@ export default function Page() {
     <Dashboard
       session={session}
       onSignOut={() => { clearPersistedSession(); clearSessionPrivateKey(); clearVaultState(); setSession(null); setAuthMode(null) }}
+      onSessionTokenChanged={token => setSession(current => current ? { ...current, token } : current)}
+      onSessionExpired={() => {
+        // The server already rejects this session, so there is nothing left to save.
+        clearPersistedSession(); clearSessionPrivateKey(); clearVaultState(); setSession(null)
+        setSignInNotice("You've been signed out. Please sign in again."); setAuthMode("signin")
+      }}
     />
   )
 }

@@ -9,10 +9,10 @@ import { Eye, EyeOff, KeyRound, RefreshCw, ShieldCheck, X } from "lucide-react"
 import { type Profile } from "@/lib/profile"
 import { type NavView } from "@/components/sidebar"
 import { formatBytes, STORAGE_LIMIT } from "@/lib/mock-data"
-import { readVaultValue, writeVaultValue } from "@/lib/vault-state"
+import { flushVaultState, readVaultValue, replaceVaultStateToken, writeVaultValue } from "@/lib/vault-state"
 
-export function AccountSettings({ email, profile, onSaveProfile, token, onPasswordChanged, onAccountDeleted, view, used, breakdown }: {
-  email: string; profile: Profile; onSaveProfile: (value: Profile) => Promise<void>; token: string; onPasswordChanged: () => void; onAccountDeleted: () => void; view: NavView; used: number; breakdown: {type: string; bytes: number}[]
+export function AccountSettings({ email, profile, onSaveProfile, token, onSessionTokenChanged, onAccountDeleted, view, used, breakdown }: {
+  email: string; profile: Profile; onSaveProfile: (value: Profile) => Promise<void>; token: string; onSessionTokenChanged: (token: string) => void; onAccountDeleted: () => void; view: NavView; used: number; breakdown: {type: string; bytes: number}[]
 }) {
   const [storagePlansOpen, setStoragePlansOpen] = useState(false)
   const [first, setFirst] = useState(profile.firstName)
@@ -29,6 +29,7 @@ export function AccountSettings({ email, profile, onSaveProfile, token, onPasswo
   const [passwordMessage, setPasswordMessage] = useState<string | null>(null)
   const [passwordError, setPasswordError] = useState<string | null>(null)
   const [passwordChanged, setPasswordChanged] = useState(false)
+  const [signOutOthers, setSignOutOthers] = useState(true)
   const [passwordDialog, setPasswordDialog] = useState(false)
   const [passwordVerified, setPasswordVerified] = useState(false)
   const [showCurrentPassword, setShowCurrentPassword] = useState(false)
@@ -66,7 +67,7 @@ export function AccountSettings({ email, profile, onSaveProfile, token, onPasswo
     if (passwordSaving) return
     setPasswordDialog(false); setPasswordVerified(false); setShowCurrentPassword(false); setShowNewPassword(false); setShowConfirmPassword(false); setForgotPassword(false); setPasswordGenerated(false)
     setCurrent(""); setNext(""); setConfirm(""); setVerificationCode(""); setCodeSent(false)
-    setPasswordError(null); setPasswordMessage(null); setPasswordChanged(false)
+    setPasswordError(null); setPasswordMessage(null); setPasswordChanged(false); setSignOutOthers(true)
   }
   function generatePassword() {
     const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*_-+="
@@ -106,9 +107,17 @@ export function AccountSettings({ email, profile, onSaveProfile, token, onPasswo
         setCodeSent(true); setPasswordMessage("A verification code has been sent to your email.")
       } else {
         if (!/^\d{8}$/.test(verificationCode)) throw new Error("Enter the 8-digit verification code.")
-        await changePassword(token, email, current, next, verificationCode)
+        // Save pending folder changes first: ending other sessions also replaces this device's token.
+        if (signOutOthers) await flushVaultState()
+        const result = await changePassword(token, email, current, next, verificationCode, signOutOthers)
+        if (result.token) { replaceVaultStateToken(result.token); onSessionTokenChanged(result.token) }
         setCurrent(""); setNext(""); setConfirm(""); setVerificationCode(""); setCodeSent(false)
-        setPasswordChanged(true); setPasswordMessage("Password updated successfully. Please sign out and sign in with your new password.")
+        setPasswordChanged(true)
+        setPasswordMessage(result.otherSessionsSignedOut
+          ? "Password updated. You're still signed in on this device, and you were signed out everywhere else."
+          : signOutOthers
+            ? "Password updated. You're still signed in on this device. Other devices could not be signed out automatically; their sessions end within 12 hours."
+            : "Password updated. You're still signed in on this device. Other devices stay signed in until their sessions end (within 12 hours).")
       }
     } catch (e) { setPasswordError(e instanceof Error ? e.message : "Could not update your password.") }
     finally { setPasswordSaving(false) }
@@ -161,6 +170,10 @@ export function AccountSettings({ email, profile, onSaveProfile, token, onPasswo
               <label className="block text-sm">New password<span className="relative block"><input autoFocus type={showNewPassword ? "text" : "password"} autoComplete="new-password" value={next} onChange={e => { setNext(e.target.value); setPasswordGenerated(false) }} className={`${input} pr-12`} /><button type="button" aria-label={showNewPassword ? "Hide new password" : "Show new password"} onClick={() => setShowNewPassword(!showNewPassword)} className="absolute inset-y-0 right-0 mt-1.5 px-3 text-on-surface-variant">{showNewPassword ? <EyeOff className="size-5" /> : <Eye className="size-5" />}</button></span></label>
               <label className="block text-sm">Confirm new password<span className="relative block"><input type={showConfirmPassword ? "text" : "password"} autoComplete="new-password" value={confirm} onChange={e => setConfirm(e.target.value)} className={`${input} pr-12`} /><button type="button" aria-label={showConfirmPassword ? "Hide confirmation password" : "Show confirmation password"} onClick={() => setShowConfirmPassword(!showConfirmPassword)} className="absolute inset-y-0 right-0 mt-1.5 px-3 text-on-surface-variant">{showConfirmPassword ? <EyeOff className="size-5" /> : <Eye className="size-5" />}</button></span></label>
               <p className="text-sm text-on-surface-variant">If you forget your password, your files cannot be recovered.</p>
+              <label className="flex items-start gap-3 rounded-lg border border-outline-variant p-3 text-sm">
+                <input type="checkbox" checked={signOutOthers} disabled={passwordSaving} onChange={event => setSignOutOthers(event.target.checked)} className="mt-0.5 size-4 accent-primary" />
+                <span><span className="block font-medium">Sign out of all other devices</span><span className="block text-on-surface-variant">Anyone signed in to your account on another device or browser will need to sign in again with the new password.</span></span>
+              </label>
               {codeSent && <label className="block text-sm">Email verification code<input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={verificationCode} onChange={event => setVerificationCode(event.target.value.replace(/\D/g, ""))} className={input} /></label>}
             </div>
             <div className="space-y-4 border-t border-outline-variant pt-5 md:border-l md:border-t-0 md:pl-8 md:pt-0">
@@ -174,8 +187,8 @@ export function AccountSettings({ email, profile, onSaveProfile, token, onPasswo
           {passwordError && <p role="alert" className="text-sm text-error">{passwordError}</p>}
           {passwordMessage && <p role="status" className="text-sm text-secondary">{passwordMessage}</p>}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-            {codeSent ? <button type="button" disabled={passwordSaving} onClick={() => void resendPasswordCode()} className="text-sm text-secondary underline disabled:opacity-50">Resend code</button> : <button type="button" disabled={passwordSaving} onClick={closePasswordDialog} className="rounded-lg border border-outline-variant px-4 py-2 text-sm disabled:opacity-50">{passwordChanged ? "Close" : "Cancel"}</button>}
-            {passwordChanged ? <button type="button" onClick={onPasswordChanged} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white">Sign out</button> : <button disabled={passwordSaving} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{passwordSaving ? "Please wait…" : codeSent ? "Update Password" : "Send verification code"}</button>}
+            {passwordChanged ? <span /> : codeSent ? <button type="button" disabled={passwordSaving} onClick={() => void resendPasswordCode()} className="text-sm text-secondary underline disabled:opacity-50">Resend code</button> : <button type="button" disabled={passwordSaving} onClick={closePasswordDialog} className="rounded-lg border border-outline-variant px-4 py-2 text-sm disabled:opacity-50">Cancel</button>}
+            {passwordChanged ? <button type="button" onClick={closePasswordDialog} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white">Done</button> : <button disabled={passwordSaving} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{passwordSaving ? "Please wait…" : codeSent ? "Update Password" : "Send verification code"}</button>}
           </div>
         </form>}
       </div>

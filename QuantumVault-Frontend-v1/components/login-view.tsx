@@ -13,8 +13,11 @@ export function LoginView({
   onSignIn,
   initialMode = "signin",
   onBack,
+  notice: sessionNotice,
 }: {
   initialMode?: "signin" | "signup"
+  /** Shown above the sign-in form, e.g. after this device was signed out remotely. */
+  notice?: string | null
   onBack?: () => void
   onSignIn: (
     token: string,
@@ -147,6 +150,11 @@ export function LoginView({
 
         <div className="rounded-xl border border-outline-variant bg-surface-container-low p-6 sm:p-8 shadow-xl">
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+            {sessionNotice && !isRegistering && !error && (
+              <div role="status" className="rounded-md border border-secondary/50 bg-surface-container p-3 text-sm text-on-surface">
+                {sessionNotice}
+              </div>
+            )}
             {error && (
               <div className="rounded-md bg-error-container/40 border border-error/50 p-3 text-xs text-on-error-container">
                 {error}

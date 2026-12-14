@@ -582,7 +582,14 @@ export async function requestPasswordChangeCode(token: string, email: string, cu
   if (!response.ok) throw new Error((await response.json()).error || 'Could not send verification code');
 }
 
-export async function changePassword(token: string, email: string, currentPassword: string, newPassword: string, verificationCode: string): Promise<void> {
+export interface PasswordChangeResult {
+  /** True only when the server confirmed that sessions on other devices were ended. */
+  otherSessionsSignedOut: boolean;
+  /** Replacement token for this device, issued when other sessions were signed out. */
+  token?: string;
+}
+
+export async function changePassword(token: string, email: string, currentPassword: string, newPassword: string, verificationCode: string, signOutOtherSessions = false): Promise<PasswordChangeResult> {
   const { passwordPolicyError } = await import('./password-policy');
   const policyError = passwordPolicyError(newPassword);
   if (policyError) throw new Error(policyError);
@@ -598,10 +605,14 @@ export async function changePassword(token: string, email: string, currentPasswo
     const response = await fetch(`${API_URL}auth/change-password`, {
       method: 'POST', headers: getAuthHeader(token), body: JSON.stringify({
         currentAuthHash: current.authKey, authHash: next.authKey, salt,
-        encryptedPrivateKey: encrypted.backup, privateKeyNonce: encrypted.nonce, argon2Params: DEFAULT_ARGON2_PARAMS, verificationCode,
+        encryptedPrivateKey: encrypted.backup, privateKeyNonce: encrypted.nonce, argon2Params: DEFAULT_ARGON2_PARAMS, verificationCode, signOutOtherSessions,
       }),
     });
-    if (!response.ok) throw new Error((await response.json()).error || 'Password change failed');
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'Password change failed');
+    // A server without this feature returns no token; the current token then remains valid.
+    const replacement = result.otherSessionsSignedOut === true && typeof result.token === 'string' ? result.token : undefined;
+    return { otherSessionsSignedOut: !!replacement, token: replacement };
   } finally { zeroFill(privateKey); }
 }
 

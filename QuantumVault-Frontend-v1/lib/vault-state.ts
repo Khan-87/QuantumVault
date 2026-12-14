@@ -53,6 +53,10 @@ export async function initializeVaultState(email: string, privateKey: Uint8Array
   // Only remove local legacy copies after successful encrypted migration.
   if (!data.encryptedState) for (const storageKey of legacyKeys(email)) localStorage.removeItem(storageKey)
 }
+/** Use a replacement session token, e.g. after a password change ended other sessions. */
+export function replaceVaultStateToken(sessionToken: string): void {
+  if (key) token = sessionToken
+}
 export function readVaultValue<T>(storageKey: string, fallback: T): T {
   return structuredClone((values[storageKey] as T) ?? fallback)
 }

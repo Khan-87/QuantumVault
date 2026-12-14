@@ -15,6 +15,7 @@ import { ReceivedFolderBrowser } from "@/components/received-folder-browser"
 import { fetchReceivedFolderManifests, fetchSentFolderIds, listFolderShares, revokeFolderManifest, type ReceivedFolderShare } from "@/lib/folder-share-api"
 import { shareFolder, synchronizeFolderShares } from "@/lib/folder-share-sync"
 import { AccountSettings } from "@/components/account-settings"
+import { watchSessionExpiry } from "@/lib/session-expiry"
 import { DeletedFilesView } from "@/components/deleted-files-view"
 import { formatBytes, type VaultFile, type FileType } from "@/lib/mock-data"
 import { ownedFolderSizes } from "@/lib/folder-store"
@@ -59,10 +60,20 @@ function mapRecordToFile(record: FileRecord): VaultFile & { iv: string } {
 export function Dashboard({
   session,
   onSignOut,
+  onSessionTokenChanged,
+  onSessionExpired,
 }: {
   session: UserSession
   onSignOut: () => void
+  onSessionTokenChanged: (token: string) => void
+  onSessionExpired: () => void
 }) {
+  // Return to the sign-in screen if this device's session is ended elsewhere.
+  const sessionTokenRef = useRef(session.token)
+  sessionTokenRef.current = session.token
+  const onSessionExpiredRef = useRef(onSessionExpired)
+  onSessionExpiredRef.current = onSessionExpired
+  useEffect(() => watchSessionExpiry(() => sessionTokenRef.current, () => onSessionExpiredRef.current()), [])
   const [syncError, setSyncError] = useState<string | null>(null)
   const [syncPending, setSyncPending] = useState(false)
   useEffect(() => {
@@ -643,7 +654,7 @@ export function Dashboard({
           ) : view === "settings" || view === "profile" ? (
             <AccountSettings key={view} view={view} email={session.email} profile={profile} token={session.token} used={used} breakdown={breakdown}
               onSaveProfile={async value => { await saveProfile(session.email, value); setProfile(value) }}
-              onPasswordChanged={signOutSafely} onAccountDeleted={onSignOut} />
+              onSessionTokenChanged={token => { sessionTokenRef.current = token; onSessionTokenChanged(token) }} onAccountDeleted={onSignOut} />
           ) : null}
         </main>
       </div>

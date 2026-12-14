@@ -3,7 +3,7 @@ import { APIGatewayProxyHandler } from 'aws-lambda';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, UpdateCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import * as bcrypt from 'bcryptjs';
-import { CORS_HEADERS, verifyAccountSession } from './auth-utils';
+import { CORS_HEADERS, signJwt, verifyAccountSession } from './auth-utils';
 import { MAX_ATTEMPTS, passwordChangeDigest, passwordChangeKey } from './verification-utils';
 const baseDb = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const reply = (statusCode: number, body: object) => ({ statusCode, headers: CORS_HEADERS, body: JSON.stringify(body) });
@@ -14,7 +14,9 @@ export const handler: APIGatewayProxyHandler = async event => {
   const db = accountWriteClient(baseDb, user!.email!, user!.sessionVersion ?? 0, user!.accountId);
   let stage = 'validate';
   try {
-    const { currentAuthHash, authHash, salt, encryptedPrivateKey, privateKeyNonce, verificationCode, argon2Params: p } = JSON.parse(event.body || '{}');
+    const { currentAuthHash, authHash, salt, encryptedPrivateKey, privateKeyNonce, verificationCode, argon2Params: p, signOutOtherSessions } = JSON.parse(event.body || '{}');
+    // Older clients omit this flag and keep the previous behaviour: other sessions stay valid until they expire.
+    const revokeOthers = signOutOtherSessions === true;
     if (![currentAuthHash, authHash].every(v => typeof v === 'string' && /^[a-f0-9]{64}$/i.test(v)) ||
       typeof salt !== 'string' || !/^[a-f0-9]{32}$/i.test(salt) ||
       typeof encryptedPrivateKey !== 'string' || Buffer.from(encryptedPrivateKey, 'base64').length !== 2416 ||
@@ -41,11 +43,17 @@ export const handler: APIGatewayProxyHandler = async event => {
     const passwordHash = await bcrypt.hash(authHash, 10);
     await db.send(new TransactWriteCommand({TransactItems: [{Delete: {TableName: process.env.VERIFICATION_TABLE, Key: {id: passwordChangeKey(user.email)}, ConditionExpression: 'codeHash = :hash AND expiresAt > :now AND attempts <= :limit', ExpressionAttributeValues: {':hash': digest, ':now': Math.floor(Date.now() / 1000), ':limit': MAX_ATTEMPTS}}}, {Update: {
       TableName: process.env.USERS_TABLE, Key: { email: user.email },
-      UpdateExpression: 'SET passwordHash = :hash, pbkdf2Salt = :salt, encryptedPrivateKey = :backup, privateKeyNonce = :nonce, argon2Params = :params',
+      // Advancing sessionVersion invalidates every token issued before this change.
+      UpdateExpression: 'SET passwordHash = :hash, pbkdf2Salt = :salt, encryptedPrivateKey = :backup, privateKeyNonce = :nonce, argon2Params = :params' + (revokeOthers ? ' ADD sessionVersion :sessionStep' : ''),
       ConditionExpression: 'passwordHash = :previous',
-      ExpressionAttributeValues: { ':hash': passwordHash, ':salt': salt, ':backup': encryptedPrivateKey, ':nonce': privateKeyNonce, ':params': p, ':previous': account.passwordHash },
+      ExpressionAttributeValues: { ':hash': passwordHash, ':salt': salt, ':backup': encryptedPrivateKey, ':nonce': privateKeyNonce, ':params': p, ':previous': account.passwordHash, ...(revokeOthers ? { ':sessionStep': 1 } : {}) },
     }}]}));
-    return reply(200, { success: true });
+    if (!revokeOthers) return reply(200, { success: true, otherSessionsSignedOut: false });
+    // The account guard required sessionVersion to equal the caller's version, so the new value is exactly one higher.
+    // Issue a replacement token so the device that made the change stays signed in.
+    const sessionVersion = (user.sessionVersion ?? 0) + 1;
+    const newToken = signJwt({ email: user.email, ...(user.accountId ? { accountId: user.accountId } : {}), sessionVersion }, process.env.JWT_SECRET!);
+    return reply(200, { success: true, otherSessionsSignedOut: true, token: newToken });
   } catch (error: any) {
     if (error?.name === 'ConditionalCheckFailedException' || error?.name === 'TransactionCanceledException') return reply(409, { error: 'Account changed. Sign in again before retrying.' });
     if (error instanceof SyntaxError) return reply(400, { error: 'Invalid request' });

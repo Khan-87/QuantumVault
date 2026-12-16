@@ -20,7 +20,7 @@ if (!JWT_SECRET) throw new Error('JWT_SECRET environment variable is required');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** kemCT (1088) + wrappedDEK (40), base64-encoded. */
 const WRAPPED_KEY_BASE64_LEN = 1504;
-const MAX_FILE_SIZE = 200 * 1024 * 1024 + 16 * 1024 + 1158;
+const MAX_FILE_SIZE = 500 * 1024 * 1024 + 16 * 1024 + 1158;
 
 function badRequest(message: string) {
   return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: message }) };

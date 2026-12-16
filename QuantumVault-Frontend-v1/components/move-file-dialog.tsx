@@ -51,7 +51,7 @@ export function MoveFileDialog({ title, folders, onClose, onMove }: {
       <div className="max-h-60 min-h-24 overflow-y-auto rounded-lg border border-outline-variant p-2">
         {children.length ? children.map(folder => <button key={folder.id} type="button" className="flex w-full items-center gap-3 rounded p-3 text-left hover:bg-surface-container" onClick={() => setFolderId(folder.id)}>
           <span aria-hidden="true" className="material-symbols-outlined text-secondary">folder</span><span className="min-w-0 flex-1 break-all">{folder.name}</span><span aria-hidden="true" className="material-symbols-outlined">chevron_right</span>
-        </button>) : <p className="p-3 text-sm text-on-surface-variant">No subfolders. You can move your files here.</p>}
+        </button>) : <p className="p-3 text-sm text-on-surface-variant">No subfolders. You can move items here.</p>}
       </div>
       <div className="flex justify-end gap-3">
         <button type="button" className="rounded border border-outline-variant px-4 py-2" onClick={onClose}>Cancel</button>

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useMemo, useEffect } from "react"
+import { useState, useMemo, useEffect, useRef } from "react"
 import { MoveFileDialog } from "@/components/move-file-dialog"
 import { createPortal } from "react-dom"
 import { type DetailsTarget } from "@/components/details-dialog"
@@ -15,7 +15,6 @@ import {
   loadFileFolderMap,
   createFolder,
   renameFolder,
-  deleteFolder,
 } from "@/lib/folder-store"
 
 interface FileTableProps {
@@ -33,14 +32,17 @@ interface FileTableProps {
   opened: Record<string, string>
   onToggleStar: (id: string) => void
   onMoveFiles: (ids: string[], folderId: string | null) => void
+  onMoveFolders: (ids: string[], folderId: string | null) => void
   onClipboardFile: (id: string, mode: "copy" | "move") => void
   onPaste: () => Promise<void>
   canPaste: boolean
   pasting: boolean
   onUpload: () => void
+  onUploadFolder: () => void
   onShareFile: (id: string) => void
   onShareFolder: (id: string) => void
   onDeleteFile: (id: string) => Promise<void>
+  onDeleteFolders: (ids: string[]) => void
   onRenameFile: (id: string, newName: string) => Promise<void>
   onRefresh: () => void
   onDetails: (target: DetailsTarget) => void
@@ -61,14 +63,17 @@ export function FileTable({
   opened,
   onToggleStar,
   onMoveFiles,
+  onMoveFolders,
   onClipboardFile,
   onPaste,
   canPaste,
   pasting,
   onUpload,
+  onUploadFolder,
   onShareFile,
   onShareFolder,
   onDeleteFile,
+  onDeleteFolders,
   onRenameFile,
   onRefresh,
   onDetails,
@@ -114,11 +119,22 @@ export function FileTable({
   const [renameTarget, setRenameTarget] = useState<{ id: string; name: string; isFolder: boolean } | null>(null)
   const [moveTarget, setMoveTarget] = useState<{ fileId: string; fileName: string } | null>(null)
   const [bulkMoveOpen, setBulkMoveOpen] = useState(false)
+  const [folderMoveTarget, setFolderMoveTarget] = useState<Folder | null>(null)
+  const [newMenuOpen, setNewMenuOpen] = useState(false)
+  const newMenuRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!newMenuOpen) return
+    const closeOutside = (event: PointerEvent) => { if (!newMenuRef.current?.contains(event.target as Node)) setNewMenuOpen(false) }
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setNewMenuOpen(false) }
+    document.addEventListener("pointerdown", closeOutside)
+    document.addEventListener("keydown", closeOnEscape)
+    return () => { document.removeEventListener("pointerdown", closeOutside); document.removeEventListener("keydown", closeOnEscape) }
+  }, [newMenuOpen])
   const [newFolderOpen, setNewFolderOpen] = useState(false)
   const [newFolderName, setNewFolderName] = useState("")
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { setBulkMoveOpen(false); setMoveTarget(null); setRenameTarget(null); setNewFolderOpen(false) }
+      if (event.key === "Escape") { setBulkMoveOpen(false); setMoveTarget(null); setFolderMoveTarget(null); setRenameTarget(null); setNewFolderOpen(false) }
     }
     window.addEventListener("keydown", handler)
     return () => window.removeEventListener("keydown", handler)
@@ -256,15 +272,15 @@ export function FileTable({
   return (
     <section aria-label="Files" tabIndex={0} onKeyDown={event => {
       const target = event.target as HTMLElement
-      if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable || renameTarget || moveTarget || bulkMoveOpen || newFolderOpen) return
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") { event.preventDefault(); setSelectedFiles(visibleFiles.map(file => file.id)) }
-      if (event.key === "Delete" && selectedFiles.length) { event.preventDefault(); for (const id of selectedFiles) void onDeleteFile(id); setSelectedFiles([]); setSelectedId(null) }
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable || renameTarget || moveTarget || folderMoveTarget || bulkMoveOpen || newFolderOpen) return
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") { event.preventDefault(); setSelectedFiles(visibleFiles.map(file => file.id)); setSelectedFolders(visibleFolders.map(folder => folder.id)) }
+      if (event.key === "Delete" && (selectedFiles.length || selectedFolders.length)) { event.preventDefault(); for (const id of selectedFiles) void onDeleteFile(id); if (selectedFolders.length) onDeleteFolders(selectedFolders); setSelectedFiles([]); setSelectedFolders([]); setSelectedId(null) }
     }} className="flex flex-col gap-3 focus-visible:outline focus-visible:outline-primary">
       {/* Section Header */}
       <div className="flex items-center justify-between gap-4 flex-wrap">
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex min-w-0 max-w-full items-center gap-3">
           {currentFolderId ? (
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 max-w-full items-center gap-2 overflow-x-auto whitespace-nowrap">
               <button
                 type="button"
                 onClick={() => setCurrentFolderId(null)}
@@ -285,7 +301,7 @@ export function FileTable({
         </div>
 
         {/* View Toggle & Folder Actions */}
-        <div className="flex items-center gap-2">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
           <div className="flex items-center gap-2 text-sm"><label>Type <select aria-label="Filter by type" className="rounded border border-outline-variant bg-surface-container-low p-1" value={typeFilter} onChange={event => setTypeFilter(event.target.value)}><option value="all">All</option><option value="image">Images</option><option value="document">Documents</option><option value="video">Video</option><option value="audio">Audio</option><option value="archive">Archives</option></select></label></div>
 
           <label className="flex items-center gap-1 text-sm">Sort By <select aria-label="Sort by" className="rounded border border-outline-variant bg-surface-container-low p-1" value={sortField} onChange={event => {const field = event.target.value as SortField; setSortField(field); setSortDirection(field === "name" ? "asc" : "desc")}}><option value="name">Name</option><option value="modified">Modified</option><option value="size">File Size</option></select></label>
@@ -333,14 +349,28 @@ export function FileTable({
       </div>
 
       {scope === "all-files" && <div className="flex items-center gap-2">
-        <button type="button" onClick={() => setNewFolderOpen(true)} className="inline-flex w-fit items-center gap-2 rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2 text-sm hover:bg-surface-container"><span className="material-symbols-outlined text-secondary" aria-hidden="true" style={{fontSize: "18px"}}>create_new_folder</span>New folder</button>
+        <div ref={newMenuRef} className="relative">
+          <button type="button" aria-expanded={newMenuOpen} aria-controls="new-item-menu" onClick={() => setNewMenuOpen(open => !open)} className="inline-flex w-fit items-center gap-2 rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2 text-sm hover:bg-surface-container"><span className="material-symbols-outlined text-secondary" aria-hidden="true" style={{fontSize: "18px"}}>add</span>New<span className="material-symbols-outlined" aria-hidden="true" style={{fontSize: "18px"}}>expand_more</span></button>
+          {newMenuOpen && <div id="new-item-menu" className="absolute left-0 top-full z-30 mt-1 w-44 rounded-lg border border-outline-variant bg-surface-container-low p-1 shadow-xl">
+            <button type="button" onClick={() => {setNewMenuOpen(false); setNewFolderOpen(true)}} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm hover:bg-surface-container"><span className="material-symbols-outlined text-secondary" aria-hidden="true" style={{fontSize: "18px"}}>create_new_folder</span>New folder</button>
+            <button type="button" onClick={() => {setNewMenuOpen(false); onUpload()}} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm hover:bg-surface-container"><span className="material-symbols-outlined text-secondary" aria-hidden="true" style={{fontSize: "18px"}}>upload_file</span>Upload file</button>
+            <button type="button" onClick={() => {setNewMenuOpen(false); onUploadFolder()}} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm hover:bg-surface-container"><span className="material-symbols-outlined text-secondary" aria-hidden="true" style={{fontSize: "18px"}}>drive_folder_upload</span>Upload folder</button>
+          </div>}
+        </div>
         <button type="button" disabled={!canPaste} onClick={() => void onPaste()} className="inline-flex w-fit items-center gap-2 rounded-lg border border-outline-variant px-3 py-2 text-sm disabled:opacity-50"><span className="material-symbols-outlined" aria-hidden="true">content_paste</span>{pasting ? "Pasting…" : "Paste"}</button>
       </div>}
       {scope === "shared" && <div className="flex gap-4 border-b border-outline-variant"><button className={cn("p-2 text-sm", sharedTab === "by" && "border-b-2 border-primary text-secondary")} onClick={() => setSharedTab("by")}>Shared by me</button><button className={cn("p-2 text-sm", sharedTab === "with" && "border-b-2 border-primary text-secondary")} onClick={() => setSharedTab("with")}>Shared with me</button></div>}
 
       <p className="text-xs text-on-surface-variant">{visibleFiles.length} {visibleFiles.length === 1 ? "file" : "files"}</p>
-      {selectedFiles.length > 0 && <div className="flex flex-wrap items-center gap-3 rounded-lg border border-outline-variant bg-surface-container-low p-3 text-sm"><span>{selectedFiles.length} selected</span><button className="text-secondary" onClick={() => { for (const id of selectedFiles) void onDownloadFile(id) }}>Download</button><button className="text-secondary" disabled={selectedFiles.length !== 1} title={selectedFiles.length !== 1 ? "Select one file to share" : "Share file"} onClick={() => onShareFile(selectedFiles[0])}>Share</button><button className="text-secondary" onClick={() => setBulkMoveOpen(true)}>Move to folder</button><button className="text-secondary" onClick={() => { for (const id of selectedFiles) if (!starred.includes(id)) onToggleStar(id) }}>Star</button><button className="text-error" onClick={() => { for (const id of selectedFiles) void onDeleteFile(id); setSelectedFiles([]); setSelectedId(null) }}>Move to trash</button><button onClick={() => { setSelectedFiles([]); setSelectedId(null) }}>Clear</button></div>}
-      {selectedFolders.length > 0 && <div className="flex flex-wrap items-center gap-3 rounded-lg border border-outline-variant bg-surface-container-low p-3 text-sm"><span>{selectedFolders.length} {selectedFolders.length === 1 ? "folder" : "folders"} selected</span><button className="text-secondary" onClick={() => { for (const id of selectedFolders) if (!starred.includes(`folder:${id}`)) onToggleStar(`folder:${id}`) }}>Star</button><button onClick={() => setSelectedFolders([])}>Clear</button></div>}
+      {(selectedFiles.length > 0 || selectedFolders.length > 0) && <div className="flex flex-wrap items-center gap-3 rounded-lg border border-outline-variant bg-surface-container-low p-3 text-sm">
+        <span>{selectedFiles.length + selectedFolders.length} selected</span>
+        <button className="text-secondary" onClick={() => {setSelectedFiles(visibleFiles.map(file => file.id)); setSelectedFolders(visibleFolders.map(folder => folder.id))}}>Select all</button>
+        {selectedFiles.length > 0 && <><button className="text-secondary" onClick={() => { for (const id of selectedFiles) void onDownloadFile(id) }}>Download</button><button className="text-secondary" disabled={selectedFiles.length !== 1 || selectedFolders.length > 0} title="Share one file" onClick={() => onShareFile(selectedFiles[0])}>Share</button></>}
+        <button className="text-secondary" onClick={() => setBulkMoveOpen(true)}>Move to folder</button>
+        <button className="text-secondary" onClick={() => { for (const id of selectedFiles) if (!starred.includes(id)) onToggleStar(id); for (const id of selectedFolders) if (!starred.includes(`folder:${id}`)) onToggleStar(`folder:${id}`) }}>Star</button>
+        <button className="text-error" onClick={() => { for (const id of selectedFiles) void onDeleteFile(id); if (selectedFolders.length) onDeleteFolders(selectedFolders); setSelectedFiles([]); setSelectedFolders([]); setSelectedId(null) }}>Move to trash</button>
+        <button onClick={() => {setSelectedFiles([]); setSelectedFolders([]); setSelectedId(null)}}>Clear</button>
+      </div>}
 
       {/* Loading State */}
       {loading ? (
@@ -357,20 +387,20 @@ export function FileTable({
       ) : viewMode === "list" ? (
         /* TABLE LIST VIEW */
         <div className="w-full overflow-x-auto rounded-lg border border-outline-variant bg-surface-container-low">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full table-fixed border-collapse text-left md:table-auto">
             <thead>
               <tr className="border-b border-outline-variant text-on-surface-variant bg-surface-container select-none">
                 <th scope="col" aria-sort={sortField === "name" ? (sortDirection === "asc" ? "ascending" : "descending") : "none"} className="py-3 px-4 font-label text-label-md"><button type="button" className="inline-flex items-center gap-1.5" onClick={() => {if (sortField === "name") setSortDirection(value => value === "asc" ? "desc" : "asc"); else {setSortField("name"); setSortDirection("asc")}}}>Name {sortField === "name" && <span aria-hidden="true">{sortDirection === "desc" ? "↓" : "↑"}</span>}</button></th>
-                <th scope="col" className="py-3 px-4 font-label text-label-md">
+                <th scope="col" className="hidden py-3 px-4 font-label text-label-md md:table-cell">
                   Owner
                 </th>
-                <th scope="col" aria-sort={sortField === "modified" ? (sortDirection === "asc" ? "ascending" : "descending") : "none"} className="py-3 px-4 font-label text-label-md">
+                <th scope="col" aria-sort={sortField === "modified" ? (sortDirection === "asc" ? "ascending" : "descending") : "none"} className="hidden py-3 px-4 font-label text-label-md md:table-cell">
                   <button type="button" className="inline-flex items-center gap-1.5" onClick={() => {if (sortField === "modified") setSortDirection(value => value === "asc" ? "desc" : "asc"); else {setSortField("modified"); setSortDirection("desc")}}} aria-label={`Sort by modified${sortField === "modified" ? `, ${sortDirection === "desc" ? "newest first" : "oldest first"}` : ""}`}>Modified {sortField === "modified" && <span aria-hidden="true">{sortDirection === "desc" ? "↓" : "↑"}</span>}</button>
                 </th>
-                <th scope="col" aria-sort={sortField === "size" ? (sortDirection === "asc" ? "ascending" : "descending") : "none"} className="py-3 px-4 font-label text-label-md">
+                <th scope="col" aria-sort={sortField === "size" ? (sortDirection === "asc" ? "ascending" : "descending") : "none"} className="hidden py-3 px-4 font-label text-label-md md:table-cell">
                   <button type="button" className="inline-flex items-center gap-1.5" onClick={() => {if (sortField === "size") setSortDirection(value => value === "asc" ? "desc" : "asc"); else {setSortField("size"); setSortDirection("desc")}}}>File Size {sortField === "size" && <span aria-hidden="true">{sortDirection === "desc" ? "↓" : "↑"}</span>}</button>
                 </th>
-                <th scope="col" className="py-3 px-3 w-10 text-right"><span className="sr-only">Actions</span></th>
+                <th scope="col" className="w-24 py-3 px-2 text-right md:w-10 md:px-3"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-variant/60">
@@ -390,8 +420,8 @@ export function FileTable({
                         : "hover:bg-surface-container"
                     )}
                   >
-                    <td className="py-2.5 px-4">
-                      <div className="flex items-center gap-3">
+                    <td className="min-w-0 py-2.5 px-3 md:px-4">
+                      <div className="flex min-w-0 items-center gap-2 md:gap-3">
                         <input type="checkbox" aria-label={`Select folder ${folder.name}`} checked={selectedFolders.includes(folder.id)} onClick={event => event.stopPropagation()} onChange={() => setSelectedFolders(current => current.includes(folder.id) ? current.filter(id => id !== folder.id) : [...current, folder.id])} />
                         <span
                           className="material-symbols-outlined text-secondary shrink-0"
@@ -400,12 +430,10 @@ export function FileTable({
                         >
                           folder
                         </span>
-                        <span className="font-body text-body-md text-on-surface font-medium hover:underline">
-                          {folder.name}
-                        </span>
+                        <div className="min-w-0 flex-1"><span className="block truncate font-body text-body-md font-medium text-on-surface hover:underline">{folder.name}</span><span className="block truncate text-xs text-on-surface-variant md:hidden">{new Date(folder.updatedAt || folder.createdAt).toLocaleDateString()} · {sizesByFolder[folder.id] == null ? "Unavailable" : formatBytes(sizesByFolder[folder.id]!)}</span></div>
                       </div>
                     </td>
-                    <td className="py-2.5 px-4">
+                    <td className="hidden py-2.5 px-4 md:table-cell">
                       <div className="flex items-center gap-2">
                         <div className="w-6 h-6 rounded-full bg-surface-container-highest border border-outline-variant flex items-center justify-center text-xs font-medium text-secondary">
                           {ownerName.charAt(0).toUpperCase()}
@@ -413,15 +441,15 @@ export function FileTable({
                         <span className="font-body text-body-md text-on-surface-variant">Me</span>
                       </div>
                     </td>
-                    <td className="py-2.5 px-4 tabular-nums">
+                    <td className="hidden py-2.5 px-4 tabular-nums md:table-cell">
                       <span className="font-body text-body-md text-on-surface-variant">
                         {new Date(folder.updatedAt || folder.createdAt).toLocaleDateString()}
                       </span>
                     </td>
-                    <td className="py-2.5 px-4 tabular-nums">
+                    <td className="hidden py-2.5 px-4 tabular-nums md:table-cell">
                       <span className="font-mono text-mono-sm text-on-surface-variant">{sizesByFolder[folder.id] == null ? "Unavailable" : formatBytes(sizesByFolder[folder.id]!)}</span>
                     </td>
-                    <td className="whitespace-nowrap py-2.5 px-3 text-right relative">
+                    <td className="relative whitespace-nowrap px-2 py-2.5 text-right md:px-3">
                       <button type="button" aria-label={starred.includes(`folder:${folder.id}`) ? `Remove ${folder.name} from starred` : `Add ${folder.name} to starred`} title={starred.includes(`folder:${folder.id}`) ? "Remove from starred" : "Add to starred"} aria-pressed={starred.includes(`folder:${folder.id}`)} onClick={event => {event.stopPropagation(); onToggleStar(`folder:${folder.id}`)}} className="rounded p-1 text-secondary hover:bg-surface-container-high"><span aria-hidden="true" className="material-symbols-outlined" style={{fontSize: "18px", fontVariationSettings: starred.includes(`folder:${folder.id}`) ? "'FILL' 1" : "'FILL' 0"}}>star</span></button>
                       <button
                         type="button"
@@ -440,8 +468,8 @@ export function FileTable({
                       {/* Dropdown Menu */}
                       {activeMenuId === folder.id && createPortal(
                         <>
-                          <div className="fixed inset-0 z-30" onClick={() => setActiveMenuId(null)} />
-                          <div style={menuPosition} className="qv-menu fixed overflow-y-auto w-44 rounded-lg border border-outline-variant bg-surface-container-high shadow-xl p-1 z-40 text-left flex flex-col gap-0.5"><button type="button" className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setActiveMenuId(null); onDetails({kind: "folder", item: folder})}}><span aria-hidden="true" className="material-symbols-outlined mr-2 align-middle text-secondary" style={{fontSize: "16px"}}>info</span>Details</button>
+                          <div className="fixed inset-0 z-30" onClick={event => {event.stopPropagation(); setActiveMenuId(null)}} />
+                          <div style={menuPosition} onClick={event => event.stopPropagation()} className="qv-menu fixed overflow-y-auto w-44 rounded-lg border border-outline-variant bg-surface-container-high shadow-xl p-1 z-40 text-left flex flex-col gap-0.5"><button type="button" className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setActiveMenuId(null); onDetails({kind: "folder", item: folder})}}><span aria-hidden="true" className="material-symbols-outlined mr-2 align-middle text-secondary" style={{fontSize: "16px"}}>info</span>Details</button>
                             <button
                               type="button"
                               onClick={() => {
@@ -455,6 +483,7 @@ export function FileTable({
                               </span>
                               Open folder
                             </button>
+                            <button type="button" onClick={() => {setActiveMenuId(null); setFolderMoveTarget(folder)}} className="flex items-center gap-2 rounded px-3 py-1.5 text-body-sm hover:bg-surface-container"><span aria-hidden="true" className="material-symbols-outlined text-secondary">drive_file_move</span>Move to folder</button>
                             <button type="button" onClick={() => {setActiveMenuId(null); onShareFolder(folder.id)}} className="flex items-center gap-2 rounded px-3 py-1.5 text-body-sm hover:bg-surface-container"><span aria-hidden="true" className="material-symbols-outlined text-secondary">share</span>Share</button>
                             <button
                               type="button"
@@ -473,15 +502,14 @@ export function FileTable({
                               type="button"
                               onClick={() => {
                                 setActiveMenuId(null)
-                                deleteFolder(userEmail, folder.id)
-                                onRefresh()
+                                onDeleteFolders([folder.id])
                               }}
                               className="flex items-center gap-2 px-3 py-1.5 rounded text-body-sm text-error hover:bg-error-container/30"
                             >
                               <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>
                                 delete
                               </span>
-                              Delete folder
+                              Move to trash
                             </button>
                           </div>
                         </>, document.body
@@ -503,16 +531,14 @@ export function FileTable({
                         : "hover:bg-surface-container"
                     )}
                   >
-                    <td className="py-2.5 px-4">
-                      <div className="flex items-center gap-3">
+                    <td className="min-w-0 py-2.5 px-3 md:px-4">
+                      <div className="flex min-w-0 items-center gap-2 md:gap-3">
                         <input type="checkbox" aria-label={`Select ${file.name}`} checked={selectedFiles.includes(file.id)} onClick={event => event.stopPropagation()} onChange={() => toggleSelection(file.id)} />
                         {getFileBadge(file.name)}
-                        <span className="font-body text-body-md text-on-surface truncate max-w-xs md:max-w-md">
-                          {file.name}
-                        </span>
+                        <div className="min-w-0 flex-1"><span className="block truncate font-body text-body-md text-on-surface">{file.name}</span><span className="block truncate text-xs text-on-surface-variant md:hidden">{new Date(file.modifiedAt || file.uploadedAt).toLocaleDateString()} · {formatBytes(file.size)}</span></div>
                       </div>
                     </td>
-                    <td className="py-2.5 px-4">
+                    <td className="hidden py-2.5 px-4 md:table-cell">
                       <div className="flex items-center gap-2">
                         <div className="w-6 h-6 rounded-full bg-surface-container-highest border border-outline-variant flex items-center justify-center text-xs font-medium text-secondary">
                           {ownerName.charAt(0).toUpperCase()}
@@ -520,17 +546,17 @@ export function FileTable({
                         <span className="font-body text-body-md text-on-surface-variant">Me</span>
                       </div>
                     </td>
-                    <td className="py-2.5 px-4 tabular-nums">
+                    <td className="hidden py-2.5 px-4 tabular-nums md:table-cell">
                       <span className="font-body text-body-md text-on-surface-variant">
                         {new Date(file.modifiedAt || file.uploadedAt).toLocaleDateString()}
                       </span>
                     </td>
-                    <td className="py-2.5 px-4 tabular-nums">
+                    <td className="hidden py-2.5 px-4 tabular-nums md:table-cell">
                       <span className="font-mono text-mono-sm text-on-surface-variant">
                         {formatBytes(file.size)}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap py-2.5 px-3 text-right relative">
+                    <td className="relative whitespace-nowrap px-2 py-2.5 text-right md:px-3">
                       {scope !== "shared" && <><button type="button" aria-label={starred.includes(file.id) ? `Remove ${file.name} from starred` : `Add ${file.name} to starred`} title={starred.includes(file.id) ? "Remove from starred" : "Add to starred"} aria-pressed={starred.includes(file.id)} onClick={event => { event.stopPropagation(); onToggleStar(file.id) }} className="rounded p-1 text-secondary hover:bg-surface-container-high"><span aria-hidden="true" className="material-symbols-outlined" style={{fontSize: "18px", fontVariationSettings: starred.includes(file.id) ? "'FILL' 1" : "'FILL' 0"}}>star</span></button></>}
                       <button
                         type="button"
@@ -549,7 +575,7 @@ export function FileTable({
                       {/* Dropdown Menu */}
                       {activeMenuId === file.id && createPortal(
                         <>
-                          <div className="fixed inset-0 z-30" onClick={() => setActiveMenuId(null)} />
+                          <div className="fixed inset-0 z-30" onClick={event => {event.stopPropagation(); setActiveMenuId(null)}} />
                           <div style={menuPosition} className="qv-menu fixed overflow-y-auto w-48 rounded-lg border border-outline-variant bg-surface-container-high shadow-xl p-1 z-40 text-left flex flex-col gap-0.5"><button type="button" className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setActiveMenuId(null); onDetails({kind: "file", item: file})}}><span aria-hidden="true" className="material-symbols-outlined mr-2 align-middle text-secondary" style={{fontSize: "16px"}}>info</span>Details</button>
                             <button type="button" onClick={() => { setActiveMenuId(null); void onPreviewFile(file.id) }} className="flex items-center gap-2 rounded px-3 py-1.5 text-body-sm hover:bg-surface-container"><span aria-hidden="true" className="material-symbols-outlined text-secondary">visibility</span>Preview</button>
                             <button type="button" onClick={() => { setActiveMenuId(null); onShareFile(file.id) }} className="flex items-center gap-2 rounded px-3 py-1.5 text-body-sm hover:bg-surface-container"><span aria-hidden="true" className="material-symbols-outlined text-secondary">share</span>Share</button>
@@ -624,7 +650,7 @@ export function FileTable({
             <div className="absolute right-2 top-2 z-10 flex items-center rounded bg-surface-container-low/90"><button type="button" aria-label={starred.includes(`folder:${folder.id}`) ? `Remove ${folder.name} from starred` : `Add ${folder.name} to starred`} title={starred.includes(`folder:${folder.id}`) ? "Remove from starred" : "Add to starred"} aria-pressed={starred.includes(`folder:${folder.id}`)} onClick={event => {event.stopPropagation(); onToggleStar(`folder:${folder.id}`)}} className="rounded p-1 text-secondary"><span aria-hidden="true" className="material-symbols-outlined" style={{fontSize: "20px", fontVariationSettings: starred.includes(`folder:${folder.id}`) ? "'FILL' 1" : "'FILL' 0"}}>star</span></button><button type="button" aria-label={`Options for folder ${folder.name}`} aria-expanded={activeMenuId === folder.id} onClick={event => toggleMenu(event, folder.id, 176, 165)} className="rounded p-1 text-on-surface-variant hover:text-secondary"><span aria-hidden="true" className="material-symbols-outlined">more_vert</span></button></div>
             <div className="flex aspect-[4/3] items-center justify-center bg-surface-container"><span className="material-symbols-outlined text-secondary" style={{fontSize: "56px", fontVariationSettings: "'FILL' 1"}} aria-hidden="true">folder</span></div>
             <div className="border-t border-outline-variant px-4 py-3 text-center text-sm font-medium"><div className="truncate" title={folder.name}>{folder.name}</div><div className="mt-1 text-xs font-normal text-on-surface-variant">{sizesByFolder[folder.id] == null ? "Unavailable" : formatBytes(sizesByFolder[folder.id]!)}</div></div>
-            {activeMenuId === folder.id && createPortal(<><div className="fixed inset-0 z-30" onClick={event => {event.stopPropagation(); setActiveMenuId(null)}} /><div style={menuPosition} className="qv-menu fixed overflow-y-auto z-40 w-44 rounded-lg border border-outline-variant bg-surface-container-high p-1 text-left shadow-xl" onClick={event => event.stopPropagation()}><button type="button" className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setActiveMenuId(null); onDetails({kind: "folder", item: folder})}}><span aria-hidden="true" className="material-symbols-outlined mr-2 align-middle text-secondary" style={{fontSize: "16px"}}>info</span>Details</button><button className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setActiveMenuId(null); setCurrentFolderId(folder.id)}}><span aria-hidden="true" className="material-symbols-outlined text-secondary">folder_open</span>Open folder</button><button className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setActiveMenuId(null); onShareFolder(folder.id)}}><span aria-hidden="true" className="material-symbols-outlined text-secondary">share</span>Share</button><button className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setActiveMenuId(null); setRenameTarget({id: folder.id, name: folder.name, isFolder: true})}}><span aria-hidden="true" className="material-symbols-outlined text-secondary">edit</span>Rename</button><button className="block w-full rounded px-3 py-2 text-left text-sm text-error hover:bg-surface-container" onClick={() => {setActiveMenuId(null); deleteFolder(userEmail, folder.id); onRefresh()}}><span aria-hidden="true" className="material-symbols-outlined text-secondary">delete</span>Delete folder</button></div></>, document.body)}
+            {activeMenuId === folder.id && createPortal(<><div className="fixed inset-0 z-30" onClick={event => {event.stopPropagation(); setActiveMenuId(null)}} /><div style={menuPosition} className="qv-menu fixed overflow-y-auto z-40 w-44 rounded-lg border border-outline-variant bg-surface-container-high p-1 text-left shadow-xl" onClick={event => event.stopPropagation()}><button type="button" className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setActiveMenuId(null); onDetails({kind: "folder", item: folder})}}><span aria-hidden="true" className="material-symbols-outlined mr-2 align-middle text-secondary" style={{fontSize: "16px"}}>info</span>Details</button><button className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setActiveMenuId(null); setCurrentFolderId(folder.id)}}><span aria-hidden="true" className="material-symbols-outlined text-secondary">folder_open</span>Open folder</button><button className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setActiveMenuId(null); setFolderMoveTarget(folder)}}><span aria-hidden="true" className="material-symbols-outlined text-secondary">drive_file_move</span>Move to folder</button><button className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setActiveMenuId(null); onShareFolder(folder.id)}}><span aria-hidden="true" className="material-symbols-outlined text-secondary">share</span>Share</button><button className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-container" onClick={() => {setActiveMenuId(null); setRenameTarget({id: folder.id, name: folder.name, isFolder: true})}}><span aria-hidden="true" className="material-symbols-outlined text-secondary">edit</span>Rename</button><button className="block w-full rounded px-3 py-2 text-left text-sm text-error hover:bg-surface-container" onClick={() => {setActiveMenuId(null); onDeleteFolders([folder.id])}}><span aria-hidden="true" className="material-symbols-outlined text-secondary">delete</span>Move to trash</button></div></>, document.body)}
           </div>), ...visibleFiles.map(file => <div key={`file:${file.id}`} onClick={() => setSelectedId(file.id)} onDoubleClick={event => previewOnDoubleClick(event, file)} className={cn("group relative overflow-hidden rounded-xl border bg-surface-container-low transition-colors", selectedFiles.includes(file.id) ? "border-secondary" : "border-outline-variant")}>
             <div className="absolute left-2 top-2 z-10 rounded bg-surface-container-low/90 p-1"><input type="checkbox" aria-label={`Select ${file.name}`} checked={selectedFiles.includes(file.id)} onClick={event => event.stopPropagation()} onChange={() => toggleSelection(file.id)} /></div>
             <div className="absolute right-2 top-2 z-10 flex items-center rounded bg-surface-container-low/90">
@@ -647,7 +673,8 @@ export function FileTable({
       )}
 
       {newFolderOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setNewFolderOpen(false)}><form role="dialog" aria-modal="true" aria-label="New folder" className="w-full max-w-sm space-y-4 rounded-xl border border-outline-variant bg-surface-container-low p-6" onClick={event => event.stopPropagation()} onSubmit={event => {event.preventDefault(); if (!newFolderName.trim()) return; createFolder(userEmail, newFolderName.trim(), "cyan", currentFolderId); setNewFolderName(""); setNewFolderOpen(false); onRefresh()}}><h2 className="text-lg font-semibold">New folder</h2><label className="block text-sm">Folder name<input autoFocus required value={newFolderName} onChange={event => setNewFolderName(event.target.value)} className="mt-2 w-full rounded-lg border border-outline-variant bg-surface-container px-3 py-2" /></label><div className="flex justify-end gap-3"><button type="button" onClick={() => setNewFolderOpen(false)}>Cancel</button><button type="submit" className="rounded-lg bg-primary px-4 py-2 text-sm text-white">Create folder</button></div></form></div>}
-      {bulkMoveOpen && <MoveFileDialog title="Move selected files" folders={folders} onClose={() => setBulkMoveOpen(false)} onMove={folderId => {onMoveFiles(selectedFiles, folderId); setBulkMoveOpen(false); setSelectedFiles([])}} />}
+      {bulkMoveOpen && <MoveFileDialog title="Move selected items" folders={moveDestinations(folders, selectedFolders)} onClose={() => setBulkMoveOpen(false)} onMove={folderId => {if (selectedFiles.length) onMoveFiles(selectedFiles, folderId); if (selectedFolders.length) onMoveFolders(selectedFolders, folderId); setBulkMoveOpen(false); setSelectedFiles([]); setSelectedFolders([])}} />}
+      {folderMoveTarget && <MoveFileDialog title={`Move “${folderMoveTarget.name}”`} folders={moveDestinations(folders, [folderMoveTarget.id])} onClose={() => setFolderMoveTarget(null)} onMove={folderId => {onMoveFolders([folderMoveTarget.id], folderId); setFolderMoveTarget(null)}} />}
 
       {/* MODAL: Rename */}
       {renameTarget && (
@@ -706,5 +733,15 @@ function GridThumbnail({ file, getThumbnail, fallback }: { file: VaultFile; getT
     void getThumbnail(file).then(value => { created = value; if (active) setUrl(value); else if (value) URL.revokeObjectURL(value) }).catch(() => {})
     return () => { active = false; if (created) URL.revokeObjectURL(created) }
   }, [file.id, file.name, getThumbnail])
-  return url ? <img src={url} alt="" className="h-full w-full object-contain" /> : <>{fallback}</>
+  return url ? file.type === "video" ? <video src={url} muted playsInline preload="metadata" className="h-full w-full object-contain" onError={() => setUrl(null)} /> : <img src={url} alt="" className="h-full w-full object-contain" onError={() => setUrl(null)} /> : <>{fallback}</>
+}
+
+function moveDestinations(folders: Folder[], excludedIds: string[]): Folder[] {
+  const excluded = new Set(excludedIds)
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const folder of folders) if (folder.parentId && excluded.has(folder.parentId) && !excluded.has(folder.id)) { excluded.add(folder.id); changed = true }
+  }
+  return folders.filter(folder => !excluded.has(folder.id))
 }

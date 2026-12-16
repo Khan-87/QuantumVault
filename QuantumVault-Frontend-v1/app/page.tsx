@@ -70,7 +70,7 @@ export default function Page() {
     <Dashboard
       session={session}
       onSignOut={() => { clearPersistedSession(); clearSessionPrivateKey(); clearVaultState(); setSession(null); setAuthMode(null) }}
-      onSessionTokenChanged={token => setSession(current => current ? { ...current, token } : current)}
+      onSessionTokenChanged={token => setSession(current => { if (!current) return null; const updated = { ...current, token }; persistSession(updated); return updated })}
       onSessionExpired={() => {
         // The server already rejects this session, so there is nothing left to save.
         clearPersistedSession(); clearSessionPrivateKey(); clearVaultState(); setSession(null)

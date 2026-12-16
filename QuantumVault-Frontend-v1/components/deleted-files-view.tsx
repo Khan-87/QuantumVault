@@ -83,10 +83,10 @@ export function DeletedFilesView({
   }
 
   async function handleBatchPurge() {
-    if (!window.confirm(`Permanently remove ${selectedIds.size} selected files from your vault? Retained backups may remain according to the storage policy.`)) return
+    if (!window.confirm(`Permanently remove ${selectedIds.size} selected items from your vault? Retained backups may remain according to the storage policy.`)) return
     setIsPurging(true)
     for (const id of Array.from(selectedIds)) {
-      await onPermanentDelete(id)
+      try { await onPermanentDelete(id) } catch { /* Continue with the remaining items. */ }
     }
     setSelectedIds(new Set())
     setIsPurging(false)
@@ -103,9 +103,7 @@ export function DeletedFilesView({
   async function handleConfirmPurgeSingle() {
     if (!purgeTarget) return
     setIsPurging(true)
-    await onPermanentDelete(purgeTarget.id)
-    setPurgeTarget(null)
-    setIsPurging(false)
+    try { await onPermanentDelete(purgeTarget.id); setPurgeTarget(null) } catch { /* Item remains in Trash for retry. */ } finally { setIsPurging(false) }
   }
 
   function getFileBadge(name: string) {
@@ -176,6 +174,7 @@ export function DeletedFilesView({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={isPurging}
               onClick={() => setEmptyModalOpen(true)}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded border border-error/40 bg-error-container/20 text-error hover:bg-error-container/40 font-label text-label-md font-medium transition-colors"
             >
@@ -228,6 +227,7 @@ export function DeletedFilesView({
               <div className="h-4 w-px bg-outline-variant mx-1" />
               <button
                 type="button"
+                disabled={isPurging}
                 onClick={handleBatchRestore}
                 className="inline-flex items-center gap-1.5 text-secondary hover:underline font-medium"
               >
@@ -245,7 +245,7 @@ export function DeletedFilesView({
                 <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>
                   delete_forever
                 </span>
-                Delete Forever
+                {isPurging ? "Deleting…" : "Delete Forever"}
               </button>
             </div>
           )}
@@ -265,14 +265,14 @@ export function DeletedFilesView({
               Trash is empty
             </h3>
             <p className="font-body text-body-sm text-on-surface-variant">
-              Deleted files will appear here until permanently cleared.
+              Deleted files and folders will appear here until permanently cleared.
             </p>
           </div>
         </div>
       ) : filtered.length === 0 ? (
         <div className="rounded-xl border border-outline-variant bg-surface-container-low py-12 px-6 flex flex-col items-center justify-center text-center text-on-surface-variant">
           <span className="font-body text-body-md text-on-surface font-medium">
-            No deleted files match &ldquo;{search}&rdquo;
+            No deleted items match &ldquo;{search}&rdquo;
           </span>
         </div>
       ) : (
@@ -284,8 +284,9 @@ export function DeletedFilesView({
                   <input
                     type="checkbox"
                     checked={allSelected}
+                    disabled={isPurging}
                     onChange={toggleSelectAll}
-                    aria-label="Select all deleted files"
+                    aria-label="Select all deleted items"
                     className="rounded border-outline-variant bg-surface-container-high text-primary focus:ring-0 cursor-pointer"
                   />
                 </th>
@@ -321,6 +322,7 @@ export function DeletedFilesView({
                       <input
                         type="checkbox"
                         checked={isChecked}
+                        disabled={isPurging}
                         onChange={() => toggleSelectOne(item.id)}
                         aria-label={`Select ${item.name}`}
                         className="rounded border-outline-variant bg-surface-container-high text-primary focus:ring-0 cursor-pointer"
@@ -328,7 +330,7 @@ export function DeletedFilesView({
                     </td>
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-3">
-                        {getFileBadge(item.name)}
+                        {item.kind === "folder" ? <span className="material-symbols-outlined text-secondary" aria-hidden="true">folder</span> : getFileBadge(item.name)}
                         <span className="font-body text-body-md text-on-surface font-medium truncate max-w-xs md:max-w-md">
                           {item.name}
                         </span>
@@ -360,6 +362,7 @@ export function DeletedFilesView({
                       <div className="flex items-center justify-end gap-2">
                         <button
                           type="button"
+                          disabled={isPurging}
                           onClick={() => onRestore(item)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-outline-variant bg-surface-container hover:bg-surface-container-high text-secondary text-body-sm font-medium transition-colors"
                           title="Restore to original folder"
@@ -371,6 +374,7 @@ export function DeletedFilesView({
                         </button>
                         <button
                           type="button"
+                          disabled={isPurging}
                           onClick={() => setPurgeTarget(item)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-error/30 bg-error-container/20 hover:bg-error-container/40 text-error text-body-sm font-medium transition-colors"
                           title="Permanently delete"
@@ -409,8 +413,8 @@ export function DeletedFilesView({
               </h3>
             </div>
             <p className="font-body text-body-sm text-on-surface-variant leading-relaxed">
-              Are you sure you want to permanently delete all {trashItems.length} files ({formatBytes(totalBytes)})?
-              This action <strong className="text-on-surface">cannot be undone</strong> and removes these files from your vault. Retained backups may remain according to the storage policy.
+              Are you sure you want to permanently delete all {trashItems.length} items ({formatBytes(totalBytes)})?
+              This action <strong className="text-on-surface">cannot be undone</strong> and removes these items from your vault. Retained backups may remain according to the storage policy.
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -454,7 +458,7 @@ export function DeletedFilesView({
             </div>
             <p className="font-body text-body-sm text-on-surface-variant leading-relaxed">
               Are you sure you want to permanently delete &ldquo;<strong className="text-on-surface">{purgeTarget.name}</strong>&rdquo;?
-              The file will be removed from your vault. Retained backups may remain according to the storage policy.
+              {purgeTarget.kind === "folder" ? "The folder and all files it contains will be removed from your vault." : "The file will be removed from your vault."} Retained backups may remain according to the storage policy.
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button

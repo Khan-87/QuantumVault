@@ -63,8 +63,8 @@ export const TAG_LEN = 16
 /** Fixed header: version(1) + flags(1) + kemCT(1088) + wrappedDEK(40) + iv(12). */
 export const HEADER_LEN = 1 + 1 + KEM_CT_LEN + WRAPPED_DEK_LEN + IV_LEN // 1142
 
-/** Maximum file size for in-memory encryption/decryption (200 MB). */
-export const MAX_FILE_SIZE = 200 * 1024 * 1024
+/** Maximum file size for in-memory encryption/decryption (500 MB). */
+export const MAX_FILE_SIZE = 500 * 1024 * 1024
 
 /**
  * Argon2id parameters for password-based key derivation.

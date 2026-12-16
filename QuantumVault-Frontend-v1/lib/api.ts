@@ -279,7 +279,7 @@ export async function uploadEncryptedFile(
 
   // 1. Read plaintext and encrypt client-side
   if (onProgress) onProgress(10, 'Compressing');
-  if (file.size > MAX_FILE_SIZE) throw new Error('Files must be 200 MB or smaller.');
+  if (file.size > MAX_FILE_SIZE) throw new Error(`Files must be ${MAX_FILE_SIZE / (1024 * 1024)} MB or smaller.`);
   const plaintext = await file.arrayBuffer();
   checkCancelled();
 

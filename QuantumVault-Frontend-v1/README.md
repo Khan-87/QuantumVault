@@ -60,7 +60,7 @@ it against a deployed stage before trusting a build.
 - The web host must deliver trusted JavaScript. Compromised code can steal secrets.
 - New encrypted file sizes are padded to 16 KiB; older uploads remain unpadded.
   File counts, approximate sizes, timing, and access patterns remain visible.
-- Files are encrypted in memory with a **200 MB** limit; streaming is not yet implemented.
+- Files are encrypted in memory with a **500 MB** limit; streaming is not yet implemented.
 - Existing email-derived owner IDs are part of file authentication data. Changing
   an account email requires a separate migration.
 - New passwords require 12 characters with uppercase, lowercase, a number and a

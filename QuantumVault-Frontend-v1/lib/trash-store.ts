@@ -1,5 +1,6 @@
 import { readVaultValue, writeVaultValue } from "./vault-state"
-import { type FileType } from "@/lib/mock-data"
+import { type FileType, type VaultFile } from "@/lib/mock-data"
+import { type Folder } from "@/lib/folder-store"
 
 export interface TrashItem {
   id: string
@@ -11,6 +12,9 @@ export interface TrashItem {
   deletedAt: string
   originalFolderId?: string | null
   iv?: string
+  kind?: "folder"
+  folders?: Folder[]
+  files?: (VaultFile & { iv: string })[]
 }
 
 function getTrashKey(email: string): string {
@@ -63,4 +67,9 @@ export function emptyTrash(email: string): void {
   } catch (e) {
     throw e
   }
+}
+
+/** Include files contained in trashed folders when filtering the active vault. */
+export function trashFileIds(items: TrashItem[]): Set<string> {
+  return new Set(items.flatMap(item => item.kind === "folder" ? (item.files || []).map(file => file.id) : [item.id]))
 }
